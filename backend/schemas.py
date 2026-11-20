@@ -431,10 +431,13 @@ class MappedChildSchema(BaseModel):
 
 # ── Communication Module ───────────────────────────────────────────────────
 
+
 class TeacherOptionSchema(BaseModel):
-    teacher_id: Optional[int] = None
+    teacher_id: str
+    recipient_user_id: Optional[int] = None
     name: str
     role: str
+
 
 class ConversationSummarySchema(BaseModel):
     conv_id: int

@@ -12,7 +12,8 @@ where FastAPI matched /tickets/{ticket_id}/messages against
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from database import get_db
+from sqlalchemy import text
+from database import get_db, DB_PREFIX
 from datetime import datetime
 from typing import List
 import uuid
@@ -36,34 +37,117 @@ router = APIRouter(prefix="/comm", tags=["Communication"])
 
 # ── Available teachers / departments for a student's class ─────────────────
 
+
 @router.get("/teachers/{student_id}", response_model=List[TeacherOptionSchema])
-def get_available_recipients(student_id: int, db: Session = Depends(get_db), current: ParentMaster = Depends(get_current_parent_or_demo)):
+def get_available_recipients(
+    student_id: int,
+    db: Session = Depends(get_db),
+    current: ParentMaster = Depends(get_current_parent_or_demo)
+):
     verify_student_ownership(db, current, student_id)
-    student = db.query(StudentMaster).filter(StudentMaster.student_id == student_id).first()
+
+    student = (
+        db.query(StudentMaster)
+        .filter(StudentMaster.student_id == student_id)
+        .first()
+    )
+
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    # SubjectMaster.teacher_id → users_masters.user_id (production FK).
-    # Join UsersMaster on user_id to resolve the teacher's display name.
-    rows = (
-        db.query(UsersMaster, SubjectMaster.subject_name)
-        .join(SubjectMaster, UsersMaster.user_id == SubjectMaster.teacher_id)
-        .filter(SubjectMaster.class_id == student.class_id)
-        .all()
-    )
+    sql = text(f"""
+        WITH teacher_assignments AS (
 
-    result: List[TeacherOptionSchema] = []
-    seen: set = set()
-    for user, subject_name in rows:
-        if user.user_id not in seen:
-            result.append(TeacherOptionSchema(
-                teacher_id=user.user_id,   # user_id used as the recipient identifier
-                name=user.full_name,
-                role=f"{subject_name} Teacher",
-            ))
-            seen.add(user.user_id)
+            -- Primary assignments from Teacher Master
+            SELECT
+                tm.teacher_id::text AS teacher_id,
+                NULLIF(TRIM(tm.subject_name), '') AS subject_name,
+                COALESCE(tm.is_class_teacher, FALSE) AS is_class_teacher
+            FROM {DB_PREFIX}teacher_master tm
+            WHERE tm.class_id = :class_id
+              AND tm.is_active = TRUE
+              AND tm.record_status = 'Active'
+              AND (
+                    LOWER(TRIM(COALESCE(tm.section_1, ''))) =
+                        LOWER(TRIM(COALESCE(:section, '')))
+                 OR LOWER(TRIM(COALESCE(tm.section_2, ''))) =
+                        LOWER(TRIM(COALESCE(:section, '')))
+              )
 
-    return result
+            UNION ALL
+
+            -- Additional assignments from Teacher Class Map
+            SELECT
+                tcm.teacher_id::text AS teacher_id,
+                NULLIF(TRIM(tcm.subject_name), '') AS subject_name,
+                COALESCE(tcm.is_class_teacher, FALSE) AS is_class_teacher
+            FROM {DB_PREFIX}teacher_class_map tcm
+            WHERE tcm.class_id = :class_id
+              AND LOWER(TRIM(COALESCE(tcm.section, ''))) =
+                  LOWER(TRIM(COALESCE(:section, '')))
+              AND tcm.record_status = 'Active'
+        ),
+
+        grouped_assignments AS (
+            SELECT
+                teacher_id,
+                STRING_AGG(DISTINCT subject_name, ', ') AS subjects,
+                BOOL_OR(is_class_teacher) AS is_class_teacher
+            FROM teacher_assignments
+            GROUP BY teacher_id
+        )
+
+        SELECT
+            tm.teacher_id::text AS teacher_id,
+            um.user_id AS recipient_user_id,
+            tm.full_name AS name,
+
+            CASE
+                WHEN COALESCE(ga.subjects, '') <> ''
+                     AND ga.is_class_teacher
+                    THEN ga.subjects || ' | Class Teacher'
+                WHEN COALESCE(ga.subjects, '') <> ''
+                    THEN ga.subjects || ' Teacher'
+                WHEN ga.is_class_teacher
+                    THEN 'Class Teacher'
+                ELSE 'Teacher'
+            END AS role
+
+        FROM grouped_assignments ga
+
+        JOIN {DB_PREFIX}teacher_master tm
+          ON tm.teacher_id::text = ga.teacher_id
+
+        LEFT JOIN {DB_PREFIX}users_masters um
+          ON LOWER(TRIM(COALESCE(tm.email_id, ''))) =
+             LOWER(TRIM(COALESCE(um.email_id, '')))
+         AND um.is_active = TRUE
+         AND um.record_status = 'Active'
+
+        WHERE tm.is_active = TRUE
+          AND tm.record_status = 'Active'
+
+        ORDER BY tm.full_name
+    """)
+
+    rows = db.execute(
+        sql,
+        {
+            "class_id": student.class_id,
+            "section": student.section
+        }
+    ).mappings().all()
+
+    return [
+        TeacherOptionSchema(
+            teacher_id=row["teacher_id"],
+            recipient_user_id=row["recipient_user_id"],
+            name=row["name"],
+            role=row["role"]
+        )
+        for row in rows
+    ]
+
 
 
 # ── List conversations for a student ──────────────────────────────────────

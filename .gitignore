@@ -18,6 +18,10 @@
 venv/
 .venv/
 backend/venv/
+backend/venv/
+backend/.venv/
+**/__pycache__/
+*.py[cod]
 
 # =========================================================
 # Testing / coverage
@@ -51,6 +55,10 @@ __pycache__/
 .env.*
 **/.env
 **/.env.*
+.env
+.env.*
+!.env.example
+!.env.sample
 
 # Keep example environment files
 !.env.example

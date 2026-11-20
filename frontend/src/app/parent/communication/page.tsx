@@ -49,7 +49,8 @@ interface Message {
 }
 
 interface Recipient {
-  teacher_id: number | null;
+  teacher_id: string;
+  recipient_user_id: number | null;
   name: string;
   role: string;
 }
@@ -83,39 +84,87 @@ const FILTER_TABS = ['All', 'Unread', 'Academic', 'Leave Request', 'General Enqu
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
+
 function timeAgo(iso: string | null): string {
   if (!iso) return '';
+
   try {
-    const diff  = Date.now() - new Date(iso).getTime();
-    const mins  = Math.floor(diff / 60000);
+    const normalized = iso.includes(' ') ? iso.replace(' ', 'T') : iso;
+    const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(normalized);
+
+    // Treat timezone-naive database timestamps as UTC.
+    const date = new Date(
+      hasTimezone ? normalized : `${normalized}Z`
+    );
+
+    const diff = Math.max(0, Date.now() - date.getTime());
+    const mins = Math.floor(diff / 60000);
     const hours = Math.floor(diff / 3600000);
-    const days  = Math.floor(diff / 86400000);
-    if (mins < 1)   return 'Just now';
-    if (mins < 60)  return `${mins}m ago`;
+    const days = Math.floor(diff / 86400000);
+
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins}m ago`;
     if (hours < 24) return `${hours}h ago`;
-    if (days < 7)   return `${days}d ago`;
-    return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-  } catch { return ''; }
+    if (days < 7) return `${days}d ago`;
+
+    return date.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+    });
+  } catch {
+    return '';
+  }
+}
+
+
+
+function parseServerDate(iso: string): Date {
+  // If timestamp already contains timezone information, preserve it.
+  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(iso);
+
+  // Database timestamps without timezone are treated as UTC.
+  const normalized = iso.includes(' ') ? iso.replace(' ', 'T') : iso;
+
+  return new Date(
+    hasTimezone ? normalized : `${normalized}Z`
+  );
 }
 
 function msgTime(iso: string): string {
   if (!iso) return '';
+
   try {
-    const d   = new Date(iso);
+    const d = parseServerDate(iso);
     const now = new Date();
+
     const sameDay =
       d.getDate() === now.getDate() &&
       d.getMonth() === now.getMonth() &&
       d.getFullYear() === now.getFullYear();
-    if (sameDay)
-      return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+
+    if (sameDay) {
+      return d.toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+
     return (
-      d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) +
+      d.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+      }) +
       ' · ' +
-      d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+      d.toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
     );
-  } catch { return ''; }
+  } catch {
+    return '';
+  }
 }
+
 
 function initials(name: string): string {
   return name
@@ -316,7 +365,7 @@ function NewConversationModal({
         // The picker already resolved a real user id; send it. Without it the
         // conversation can only be matched to a teacher by name, and a name is
         // not identity.
-        recipient_user_id: recipient.teacher_id,
+        recipient_user_id: recipient.recipient_user_id,
         first_message:  finalMsg,
       });
       onCreate(conv);
@@ -368,7 +417,12 @@ function NewConversationModal({
                   <button
                     key={i}
                     type="button"
-                    onClick={() => setRecipient(r)}
+                    onClick={() => {
+                      if (r.recipient_user_id !== null) {
+                        setRecipient(r);
+                      }
+                    }}
+                    disabled={r.recipient_user_id === null}
                     className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${
                       recipient?.name === r.name
                         ? 'bg-orange-500/10 border border-orange-500/40'
@@ -625,7 +679,7 @@ function CommunicationCenterInner() {
 
     const applyTeacher = (list: Recipient[]) => {
       if (teacherId) {
-        const match = list.find(r => r.teacher_id === Number(teacherId));
+        const match = list.find(r => r.teacher_id === teacherId);
         setPrefilledRecipient(match ?? null);
       } else {
         setPrefilledRecipient(null);
