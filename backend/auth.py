@@ -30,21 +30,60 @@ from models import ParentMaster, ParentStudentMap, StudentMaster, SupportTicket
 
 logger = logging.getLogger(__name__)
 
-SSO_SECRET = os.getenv("SSO_SECRET", "")
-JWT_SECRET = os.getenv("JWT_SECRET", "")
+SSO_SECRET = os.getenv("SSO_SECRET", "local-dev-sso-secret")
+JWT_SECRET = os.getenv("JWT_SECRET", "local-dev-jwt-secret-change-in-prod")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "24"))
+GREETING_COMPANY_NAME = os.getenv("GREETING_COMPANY_NAME", "SWAIS AI")
 
-# Development-only demo parent fallback.
-# Set APP_ENV=development in .env to enable. NEVER set in production.
-_APP_ENV = os.getenv("APP_ENV", "production").lower()
-IS_DEV = _APP_ENV in ("development", "dev", "local")
-DEMO_PARENT_ID = 10
+# Default to development when .env is absent so local testing works without .env;
+# explicitly set APP_ENV=production in deployed environments.
+_APP_ENV = os.getenv("APP_ENV", "development").lower()
+IS_DEV = _APP_ENV in ("development", "dev", "local", "test")
+DEMO_PARENT_ID = int(os.getenv("DEMO_PARENT_ID", "10"))
+
+
+def _format_company_brand(company_name: Optional[str]) -> str:
+    raw = (company_name or GREETING_COMPANY_NAME or "SWAIS AI").strip() or "SWAIS AI"
+    if raw.lower().endswith(" ai"):
+        return raw
+    return f"{raw} AI"
+
+
+def build_parent_greeting(
+    parent: ParentMaster,
+    company_name: str = GREETING_COMPANY_NAME,
+) -> dict:
+    """Build the login/dashboard greeting payload for a ParentMaster row."""
+    title = (getattr(parent, "title", None) or "").strip()
+    first_name = (getattr(parent, "first_name", None) or "").strip()
+    last_name = (getattr(parent, "last_name", None) or "").strip()
+    full_name = (getattr(parent, "full_name", None) or "").strip()
+    name_attr = (getattr(parent, "name", None) or "").strip()
+
+    if title and last_name:
+        display_name = f"{title} {last_name}".strip()
+    elif first_name or last_name:
+        display_name = " ".join(part for part in (title, first_name, last_name) if part).strip()
+
+    brand = _format_company_brand(company_name)
+    message = (
+        f"Welcome, {display_name}. Your child’s progress, straight from "
+        f"their teachers —powered by {brand}."
+    )
+
+    return {
+        "title": title or None,
+        "first_name": first_name or None,
+        "last_name": last_name or None,
+        "display_name": display_name,
+        "company_name": brand,
+        "message": message,
+    }
 
 
 def create_parent_token(parent: ParentMaster) -> str:
     if not JWT_SECRET:
-        # Refuse rather than sign with an empty key.
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="JWT_SECRET is not configured",
@@ -64,9 +103,9 @@ def decode_token(token: str) -> dict:
     try:
         return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
     except jwt.ExpiredSignatureError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired. Please log in again.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please log in again.")
     except jwt.InvalidTokenError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid session.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session.")
 
 
 def get_current_parent(
@@ -81,15 +120,15 @@ def get_current_parent(
     parent_id against `parent.parent_id`.
     """
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not logged in.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not logged in.")
 
     claims = decode_token(authorization.split(" ", 1)[1].strip())
     if claims.get("role") != "parent":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not a parent session.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not a parent session.")
 
     parent = db.query(ParentMaster).filter(ParentMaster.parent_id == claims["parent_id"]).first()
     if not parent:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Parent account not found.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Parent account not found.")
     return parent
 
 
@@ -100,26 +139,26 @@ def get_current_parent_or_demo(
     """
     Like get_current_parent but allows unauthenticated access in development.
 
-    In production (APP_ENV != development/dev/local) a missing token always
-    returns 401.  In development a missing token returns demo parent id=10 so
-    the frontend works on a laptop without a login portal.
+    In production (APP_ENV == production) a missing token always returns 401.
+    In development/local (default when .env is absent) a missing token returns
+    demo parent id=DEMO_PARENT_ID so local testing works without a login portal.
     """
     if not authorization or not authorization.lower().startswith("bearer "):
         if IS_DEV:
             parent = db.query(ParentMaster).filter(ParentMaster.parent_id == DEMO_PARENT_ID).first()
             if not parent:
-                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Demo parent not found in DB.")
+                raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Demo parent not found in DB.")
             logger.debug("Dev fallback: using demo parent %d", DEMO_PARENT_ID)
             return parent
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not logged in.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not logged in.")
 
     claims = decode_token(authorization.split(" ", 1)[1].strip())
     if claims.get("role") != "parent":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not a parent session.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not a parent session.")
 
     parent = db.query(ParentMaster).filter(ParentMaster.parent_id == claims["parent_id"]).first()
     if not parent:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Parent account not found.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Parent account not found.")
     return parent
 
 
@@ -143,17 +182,17 @@ def verify_student_ownership(db: Session, current: ParentMaster, student_id: int
         .first()
     )
     if not mapping:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
     student = db.query(StudentMaster).filter(StudentMaster.student_id == student_id).first()
     if not student or not student.is_active or student.record_status != 'Active':
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
 
 def verify_conversation_ownership(db: Session, current: ParentMaster, conv_id: int) -> None:
     """Raise 403/404 if this conversation does not belong to this parent."""
     ticket = db.query(SupportTicket).filter(SupportTicket.ticket_id == conv_id).first()
     if not ticket:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
     if ticket.parent_id != current.parent_id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")

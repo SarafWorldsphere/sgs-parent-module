@@ -9,10 +9,6 @@ import { NOTIFICATION_READ_EVENT, readNotificationIds, saveNotificationIds } fro
 import { useRouter } from 'next/navigation';
 import { BellIcon, Bars3Icon, UserCircleIcon } from '@heroicons/react/24/outline';
 
-// ── Who is logged in ──────────────────────────────────────────────────────────
-// useDashboardState resolves the parent from the session token and publishes
-// the name; this hook just listens so TopBar needs no new props from pages.
-
 function useParentName(): string | null {
   const [name, setName] = useState<string | null>(null);
   useEffect(() => {
@@ -30,8 +26,6 @@ function initialsOf(name: string | null): string {
   return (parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '') || 'P';
 }
 
-// ── localStorage helpers for client-side read tracking ───────────────────────
-
 function notifIcon(type: string) {
   const map: Record<string, string> = {
     ticket_reply:  '💬',
@@ -42,8 +36,6 @@ function notifIcon(type: string) {
   };
   return map[type] ?? '🔔';
 }
-
-// ── TopBar ────────────────────────────────────────────────────────────────────
 
 export default function TopBar({
   studentId, setStudentId, parentId = 0, language, setLanguage, isLoading = false,
@@ -62,6 +54,7 @@ export default function TopBar({
   const [notificationError, setNotificationError] = useState('');
   const [notificationScope, setNotificationScope] = useState('');
   const [selectedUpdate, setSelectedUpdate] = useState<{ scope: string; item: ParentUpdate } | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     setNotifications([]);
@@ -88,9 +81,6 @@ export default function TopBar({
     return () => window.removeEventListener(NOTIFICATION_READ_EVENT, sync);
   }, [parentId, studentId]);
 
-  // Restore read state from localStorage on mount / studentId change.
-  // Also merge in notice read states from the shared sgs_read_notices_ key
-  // so that notices marked read on the Notices page are reflected in the bell.
   useEffect(() => {
     if (!studentId) return;
     const ids = readNotificationIds(parentId, studentId);
@@ -104,8 +94,6 @@ export default function TopBar({
     setReadIds(ids);
   }, [parentId, studentId]);
 
-  // Real-time sync: when the Notices page marks a notice read (same tab),
-  // it fires 'sgsNoticeRead'. We update readIds so the bell count drops immediately.
   useEffect(() => {
     const handler = (e: Event) => {
       const { noticeId, sid } = (e as CustomEvent).detail ?? {};
@@ -120,7 +108,6 @@ export default function TopBar({
     return () => window.removeEventListener('sgsNoticeRead', handler);
   }, [studentId]);
 
-  // Close dropdowns on outside click
   useEffect(() => {
     if (!showNotifications && !showProfile) return;
     const handler = (e: MouseEvent) => {
@@ -140,7 +127,6 @@ export default function TopBar({
     setReadIds(next);
     if (studentId) {
       saveNotificationIds(parentId, studentId, next);
-      // Sync notice reads to the shared sgs_read_notices_ key used by Notices page
       if (id.startsWith('not_')) {
         const noticeId = parseInt(id.slice(4));
         if (!isNaN(noticeId)) {
@@ -160,7 +146,6 @@ export default function TopBar({
     setReadIds(next);
     if (studentId) {
       saveNotificationIds(parentId, studentId, next);
-      // Sync all notice IDs to the shared sgs_read_notices_ key
       const noticeIds: number[] = [];
       for (const id of next) {
         if (id.startsWith('not_')) {
@@ -204,8 +189,6 @@ export default function TopBar({
         </div>
 
         <div className="flex items-center gap-6 w-full md:w-auto justify-end relative">
-
-          {/* ── Notification Bell ── */}
           <div ref={bellRef}>
             <button
               onClick={() => { setShowNotifications(p => !p); setShowProfile(false); }}
@@ -284,7 +267,6 @@ export default function TopBar({
             )}
           </div>
 
-          {/* ── Profile ── */}
           <div ref={profileRef} className="relative flex items-center gap-3 border-l pl-6 border-white/10">
             <button
               onClick={() => { setShowProfile(p => !p); setShowNotifications(false); }}
@@ -321,6 +303,7 @@ export default function TopBar({
           </div>
         </div>
       </header>
+
       <ParentUpdatesPopup
         key={`${parentId}:${studentId}`}
         updates={unreadNotifications}
@@ -329,7 +312,6 @@ export default function TopBar({
         onClose={() => setSelectedUpdate(null)}
         onDismiss={markAllRead}
       />
-
     </>
   );
 }

@@ -1,8 +1,30 @@
 import axios from 'axios';
 import { translateWithAI } from './aiService';
 
+export const TOKEN_KEY = 'sgs_token';
+export const PARENT_NAME_KEY = 'sgs_parent_name';
+export const API_URL_KEY = 'sgs_api_url';
+/** Fired on window whenever the session's parent changes (login, logout). */
+export const SESSION_EVENT = 'sgs:session';
+
+function resolveLocalApiBaseUrl(): string {
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const stored =
+        localStorage.getItem(API_URL_KEY) || localStorage.getItem('API_URL');
+      if (stored && stored.trim()) return stored.trim();
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return 'http://localhost:8000';
+}
+
 export const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000',
+  baseURL: resolveLocalApiBaseUrl(),
   headers: {
     'Content-Type': 'application/json',
   },
@@ -14,13 +36,15 @@ export const api = axios.create({
 // can tell whose data it is serving without trusting anything else the client
 // sends. Routes that don't yet check it simply ignore the header.
 
-export const TOKEN_KEY = 'sgs_token';
-export const PARENT_NAME_KEY = 'sgs_parent_name';
-/** Fired on window whenever the session's parent changes (login, logout). */
-export const SESSION_EVENT = 'sgs:session';
-
-export const getSessionToken = (): string | null =>
-  typeof window === 'undefined' ? null : localStorage.getItem(TOKEN_KEY);
+export const getSessionToken = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  return (
+    localStorage.getItem(TOKEN_KEY) ||
+    localStorage.getItem('access_token') ||
+    localStorage.getItem('token') ||
+    null
+  );
+};
 
 export const setSessionToken = (token: string | null) => {
   if (typeof window === 'undefined') return;
@@ -29,6 +53,7 @@ export const setSessionToken = (token: string | null) => {
 };
 
 api.interceptors.request.use((config) => {
+  config.baseURL = resolveLocalApiBaseUrl();
   const token = getSessionToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
@@ -264,14 +289,20 @@ export const fetchConversationRecipients = async (studentId: number) => {
   try {
     const response = await api.get(`/comm/teachers/${studentId}`);
     return response.data;
-  } catch { return []; }
+  } catch (err) {
+    console.error('[comm] fetchConversationRecipients failed:', err);
+    return [];
+  }
 };
 
 export const fetchConversations = async (studentId: number, _parentId?: number) => {
   try {
     const response = await api.get(`/comm/conversations/${studentId}`);
     return response.data;
-  } catch { return []; }
+  } catch (err) {
+    console.error('[comm] fetchConversations failed:', err);
+    return [];
+  }
 };
 
 export const createConversation = async (payload: {
@@ -281,7 +312,7 @@ export const createConversation = async (payload: {
   category: string;
   recipient_name: string;
   /** users_masters.user_id of the teacher written to — how the faculty side
-   *  finds this conversation. Null only when the picker could not resolve one. */
+  finds this conversation. Null only when the picker could not resolve one. */
   recipient_user_id: number | null;
   first_message: string;
 }) => {
@@ -293,7 +324,10 @@ export const fetchConversationMessages = async (convId: number) => {
   try {
     const response = await api.get(`/comm/conversations/${convId}/messages`);
     return response.data;
-  } catch { return []; }
+  } catch (err) {
+    console.error('[comm] fetchConversationMessages failed:', err);
+    return [];
+  }
 };
 
 export const sendConversationMessage = async (

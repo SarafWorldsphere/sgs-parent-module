@@ -1,32 +1,49 @@
-from pydantic import BaseModel, Field, ConfigDict, validator
-from typing import List, Optional
+import os
+import re
 from datetime import date, datetime
+from typing import List, Optional
 from urllib.parse import urlparse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-_ALLOWED_GOOGLE_HOSTS = frozenset({'drive.google.com', 'docs.google.com'})
+_ALLOWED_GOOGLE_HOSTS = frozenset({"drive.google.com", "docs.google.com"})
+_DEFAULT_COMPANY_NAME = os.getenv("COMPANY_NAME", "SWAIS AI")
+
 
 def _validate_google_drive_url(url: str) -> str:
     try:
         parsed = urlparse(url)
     except Exception:
         raise ValueError("Please enter a valid Google Drive link.")
-    if parsed.scheme != 'https':
+    if parsed.scheme != "https":
         raise ValueError("Please enter a valid Google Drive link.")
     if parsed.hostname not in _ALLOWED_GOOGLE_HOSTS:
         raise ValueError("Please enter a valid Google Drive link.")
     p = parsed.path
-    import re
     valid = (
-        re.match(r'^/file/d/[^/]+', p) or
-        re.match(r'^/drive/folders/[^/]+', p) or
-        (re.match(r'^/open$', p) and 'id=' in (parsed.query or '')) or
-        re.match(r'^/document/d/[^/]+', p) or
-        re.match(r'^/spreadsheets/d/[^/]+', p) or
-        re.match(r'^/presentation/d/[^/]+', p)
+        re.match(r"^/file/d/[^/]+", p)
+        or re.match(r"^/drive/folders/[^/]+", p)
+        or (re.match(r"^/open$", p) and "id=" in (parsed.query or ""))
+        or re.match(r"^/document/d/[^/]+", p)
+        or re.match(r"^/spreadsheets/d/[^/]+", p)
+        or re.match(r"^/presentation/d/[^/]+", p)
     )
     if not valid:
         raise ValueError("Please enter a valid Google Drive link.")
     return url
+
+
+class WelcomeGreetingSchema(BaseModel):
+    title: Optional[str] = None
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    display_name: str  # e.g. "Anushka Gupta"
+    company_name: str = _DEFAULT_COMPANY_NAME
+    message: str  # e.g. "Welcome, Anushka Gupta. Your child’s progress, straight from their teachers —powered by SWAIS AI."
+    greeting: Optional[str] = None  # Optional time-of-day prefix, e.g. "Good Evening"
+    display_mode: str = "inline"  # Inline dashboard line (not a modal popup)
+
+    model_config = ConfigDict(from_attributes=True)
+
 
 class StudentSchema(BaseModel):
     student_id: int
@@ -36,6 +53,7 @@ class StudentSchema(BaseModel):
     roll_no: str
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
 
 class AssignmentSchema(BaseModel):
     assignment_id: Optional[int] = None
@@ -54,9 +72,13 @@ class AssignmentSchema(BaseModel):
     teacher_remarks: Optional[str] = None
     file_path: Optional[str] = None
 
+    model_config = ConfigDict(from_attributes=True)
+
+
 class AttachmentResponse(BaseModel):
     file_name: str
     url: str
+
 
 class AssignmentSubmitRequest(BaseModel):
     assignment_id: int
@@ -64,12 +86,13 @@ class AssignmentSubmitRequest(BaseModel):
     submission_text: str
     file_path: Optional[str] = None
 
-    @validator('file_path', pre=True, always=True)
+    @field_validator("file_path", mode="before")
     @classmethod
     def validate_file_path(cls, v):
-        if v is None or v == '':
+        if v is None or v == "":
             return v
         return _validate_google_drive_url(v)
+
 
 class AssignmentAnalyticsResponse(BaseModel):
     total: int
@@ -79,10 +102,12 @@ class AssignmentAnalyticsResponse(BaseModel):
     graded: int
     completion_pct: float
 
+
 class QuizSchema(BaseModel):
     subject: str
     score: str
     total: str
+
 
 class QuizDetailResponse(QuizSchema):
     quiz_id: int
@@ -94,6 +119,7 @@ class QuizDetailResponse(QuizSchema):
     status: str
     suggestion: str
 
+
 class RemarkSchema(BaseModel):
     remark_id: int
     teacher_name: str
@@ -103,6 +129,7 @@ class RemarkSchema(BaseModel):
     ticket_id: Optional[int] = None
     is_read: bool = False
 
+
 class NoticeSchema(BaseModel):
     notice_id: int
     notice_title: str
@@ -111,6 +138,7 @@ class NoticeSchema(BaseModel):
     applicable_class: str
     posted_by_name: str
     is_read: bool = False
+
 
 # ── DISABLED: Old chat system schemas ─────────────────────────────────────
 # These belonged to the /chat/ thread-based messaging system (ChatThread +
@@ -160,11 +188,13 @@ class NoticeSchema(BaseModel):
 #     author: str
 # ──────────────────────────────────────────────────────────────────────────
 
+
 class EventSchema(BaseModel):
     title: str
     description: str
     event_date: str
     event_type: str
+
 
 class ChatMessageSchema(BaseModel):
     id: int
@@ -176,13 +206,15 @@ class ChatMessageSchema(BaseModel):
     created_at: str
     is_read: bool
 
+
 class TimelineItemSchema(BaseModel):
     id: str
-    type: str # "Announcement", "PTM Request", "Parent Note", "Teacher Remark"
+    type: str  # "Announcement", "PTM Request", "Parent Note", "Teacher Remark"
     title: str
     message: str
     date: str
     author: str
+
 
 class ChatThreadSchema(BaseModel):
     id: int
@@ -194,10 +226,12 @@ class ChatThreadSchema(BaseModel):
     latest_message: Optional[ChatMessageSchema] = None
     unread_count: int = 0
 
+
 class DailySummarySchema(BaseModel):
     assignments_pending: int
     notices_today: int
     upcoming_quizzes: int
+
 
 class PerformanceSummarySchema(BaseModel):
     improvement_percent: str
@@ -205,32 +239,38 @@ class PerformanceSummarySchema(BaseModel):
     weakest_subject: str
     avg_score: Optional[float] = None
 
+
 class AttendanceTrendSchema(BaseModel):
     percentage: str
-    trend: str # e.g. "up", "down", "stable"
-    monthly_data: List[dict] # { "month": "Jan", "present": 20, "absent": 2 }
+    trend: str  # e.g. "up", "down", "stable"
+    monthly_data: List[dict]  # { "month": "Jan", "present": 20, "absent": 2 }
+
 
 class AlertSchema(BaseModel):
     type: str  # warning, info, success, error
     message: str
-    priority: Optional[str] = None   # HIGH, MEDIUM, LOW
+    priority: Optional[str] = None  # HIGH, MEDIUM, LOW
     subject: Optional[str] = None
     due: Optional[str] = None
+
 
 class AcademicHealthSchema(BaseModel):
     status: str
     description: str
+
 
 class EngagementIndicatorSchema(BaseModel):
     score: int
     level: str
     description: str
 
+
 class DeadlineSchema(BaseModel):
     title: str
     type: str
     due_date: str
     days_left: int
+
 
 # ── DISABLED: Old support-ticket API schemas ───────────────────────────────
 # These served the /tickets/ CRUD routes (GET /tickets/{parent_id}/{student_id},
@@ -277,40 +317,47 @@ class DeadlineSchema(BaseModel):
 #     message: str
 # ──────────────────────────────────────────────────────────────────────────
 
+
 class NotificationSchema(BaseModel):
     id: str
-    type: str # 'ticket_reply', 'announcement', 'ptm_update'
+    type: str  # 'ticket_reply', 'announcement', 'ptm_update'
     title: str
     message: str
     date: str
     is_read: bool
     link: str
 
+
 class WeeklyProgressSchema(BaseModel):
     trend_percentage: str
     description: str
+
 
 class SmartRecommendationSchema(BaseModel):
     type: str
     message: str
     action_text: str
 
+
 class ClassRankSchema(BaseModel):
     percentile: str
     description: str
+
 
 class SubjectPerformanceData(BaseModel):
     subject: str
     score: float
     class_average: float
 
+
 class DashboardResponse(BaseModel):
     student: StudentSchema
+    parent_greeting: Optional[WelcomeGreetingSchema] = None
     assignments: List[AssignmentSchema] = []
     quiz: List[QuizSchema] = []
     remarks: List[RemarkSchema] = []
     notices: List[NoticeSchema] = []
-    call_requests: List['CallRequestResponse'] = []
+    call_requests: List["CallRequestResponse"] = []
     attendance_trend: Optional[AttendanceTrendSchema] = None
     performance_summary: Optional[PerformanceSummarySchema] = None
     subject_performance: List[SubjectPerformanceData] = []
@@ -327,9 +374,12 @@ class DashboardResponse(BaseModel):
     attendance_heat: Optional[str] = None
     weekly_progress: Optional[WeeklyProgressSchema] = None
     class_rank: Optional[ClassRankSchema] = None
-    notifications: List['NotificationSchema'] = []
+    notifications: List["NotificationSchema"] = []
     assignment_completion_pct: Optional[float] = None
     action_required_count: Optional[int] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
 
 # ── DISABLED: Analytics module response schema ─────────────────────────────
 # Used by GET /analytics/{student_id} and analytics_service.py. The entire
@@ -348,18 +398,22 @@ class DashboardResponse(BaseModel):
 #     growth_percent: str
 # ──────────────────────────────────────────────────────────────────────────
 
+
 class TranslateRequest(BaseModel):
     text: str
     target_lang: str
+
 
 class TranslateResponse(BaseModel):
     translated_text: str
     original_text: str
 
+
 class CallRequestCreate(BaseModel):
     parent_id: int
     student_id: int
     message: str
+
 
 class CallRequestResponse(BaseModel):
     id: int
@@ -370,6 +424,7 @@ class CallRequestResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+
 class MappedChildSchema(BaseModel):
     student_id: int
     full_name: str
@@ -377,6 +432,7 @@ class MappedChildSchema(BaseModel):
     section: str
 
     model_config = ConfigDict(from_attributes=True)
+
 
 # ── DISABLED: Attendance Module Schemas ───────────────────────────────────
 # These schemas served the attendance endpoints in routers/dashboard.py:
@@ -429,6 +485,7 @@ class MappedChildSchema(BaseModel):
 #     reviewed_by: int
 # ──────────────────────────────────────────────────────────────────────────
 
+
 # ── Communication Module ───────────────────────────────────────────────────
 
 
@@ -438,12 +495,15 @@ class TeacherOptionSchema(BaseModel):
     name: str
     role: str
 
+    model_config = ConfigDict(from_attributes=True)
+
 
 class ConversationSummarySchema(BaseModel):
     conv_id: int
     subject: str
     category: str
     recipient_name: str
+    recipient_user_id: Optional[int] = None
     status: str
     created_at: str
     updated_at: str
@@ -452,14 +512,21 @@ class ConversationSummarySchema(BaseModel):
     latest_sender: Optional[str] = None
     unread_count: int = 0
 
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ConversationMessageSchema(BaseModel):
     message_id: int
     conv_id: int
-    sender_type: str   # PARENT or TEACHER
+    sender_type: str  # PARENT or TEACHER
+    sender_id: Optional[int] = None
     sender_name: str
     message: str
     created_at: str
     is_read: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
 
 class CreateConversationSchema(BaseModel):
     student_id: int
@@ -473,47 +540,51 @@ class CreateConversationSchema(BaseModel):
     recipient_user_id: Optional[int] = None
     first_message: str
 
+
 class SendConversationMessageSchema(BaseModel):
-    sender_type: str   # PARENT or TEACHER
+    sender_type: str  # PARENT or TEACHER
+    sender_id: Optional[int] = None
     sender_name: str
     message: str
 
 
 # ── Assessment Module ──────────────────────────────────────────────────────────
 
+
 class AssessmentResultSchema(BaseModel):
-    result_id:         int
-    assessment_id:     int
-    title:             str
-    assessment_type:   str
-    subject:           str
-    chapter_name:      str
-    teacher_name:      str
-    assessment_date:   str   # "15 Jan 2025" — display
-    date_iso:          str   # "2025-01-15"   — used by frontend for filter math
-    marks_obtained:    float
-    max_marks:         float
-    percentage:        float
-    performance_badge: str   # Excellent | Good | Average | Needs Improvement
+    result_id: int
+    assessment_id: int
+    title: str
+    assessment_type: str
+    subject: str
+    chapter_name: str
+    teacher_name: str
+    assessment_date: str  # "15 Jan 2025" — display
+    date_iso: str  # "2025-01-15"   — used by frontend for filter math
+    marks_obtained: float
+    max_marks: float
+    percentage: float
+    performance_badge: str  # Excellent | Good | Average | Needs Improvement
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AssessmentTrendPoint(BaseModel):
-    date:       str
+    date: str
     percentage: float
-    label:      str   # short x-axis label: "15 Jan"
+    label: str  # short x-axis label: "15 Jan"
 
 
 class AssessmentSubjectSlice(BaseModel):
-    subject:        str
+    subject: str
     avg_percentage: float
 
 
 class AssessmentAnalyticsResponse(BaseModel):
-    total_assessments:  int
+    total_assessments: int
     average_percentage: float
-    highest_score:      float
-    lowest_score:       float
-    trend_data:         List[AssessmentTrendPoint]
-    subject_data:       List[AssessmentSubjectSlice]
-    subjects:           List[str]
-
+    highest_score: float
+    lowest_score: float
+    trend_data: List[AssessmentTrendPoint]
+    subject_data: List[AssessmentSubjectSlice]
+    subjects: List[str]
