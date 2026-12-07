@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import MicBtn from '@/components/MicBtn';
 import SpeakBtn from '@/components/SpeakBtn';
@@ -573,6 +573,7 @@ function NewConversationModal({
 
 function CommunicationCenterInner() {
   const { studentId, setStudentId, parentId, parentName, language, setLanguage } = useDashboard();
+  const router = useRouter();
   const searchParams = useSearchParams();
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -597,6 +598,7 @@ function CommunicationCenterInner() {
   const [prefilledRecipient, setPrefilledRecipient] = useState<Recipient | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const handledNewParamRef = useRef<string>('');
 
   const { activeField, startFor }  = useSpeechInput(language);
   const { speaking, speak, fallbackLang } = useTTS();
@@ -667,26 +669,106 @@ function CommunicationCenterInner() {
     if (target) { setSelected(target); setMobileView('thread'); }
   }, [conversations, searchParams]);
 
-  // Auto-open new conversation modal from ?new=1&subject=...&category=...&teacher_id=... (from assignments/quiz)
+  // Auto-open existing thread or pre-select teacher from ?new=1&subject=...&category=...&teacher_id=...&teacher_name=...
   useEffect(() => {
-    const isNew     = searchParams.get('new') === '1';
-    const subj      = searchParams.get('subject') ?? '';
-    const cat       = searchParams.get('category') ?? 'Academic';
+    const isNew = searchParams.get('new') === '1';
+    if (!isNew) {
+      handledNewParamRef.current = '';
+      return;
+    }
+
+    const paramKey = searchParams.toString();
+    if (handledNewParamRef.current === paramKey && conversations.length === 0) {
+      return;
+    }
+
+    const subj = searchParams.get('subject') ?? '';
+    const cat = searchParams.get('category') ?? 'Academic';
     const teacherId = searchParams.get('teacher_id');
-    if (!isNew) return;
+    const teacherNameParam = (searchParams.get('teacher_name') ?? '').trim().toLowerCase();
+
+    const stripTitle = (v: string) =>
+      v.replace(/^(mr\.|mrs\.|ms\.|miss\.|dr\.|prof\.|shri|smt\.)\s*/i, '').trim().toLowerCase();
+
+    const extractTeacherFromSubject = (rawSubj: string) => {
+      const m = rawSubj.match(/message from\s+(.+)$/i);
+      return m ? m[1].trim().toLowerCase() : '';
+    };
+
+    const rawTarget =
+      teacherNameParam && teacherNameParam !== 'faculty'
+        ? teacherNameParam
+        : extractTeacherFromSubject(subj);
+    const targetTeacherName = stripTitle(rawTarget);
+
+    const localParentName = typeof window !== 'undefined'
+      ? (localStorage.getItem('sgs_parent_name') || localStorage.getItem('parent_name') || '')
+      : '';
+    const selfParentName = stripTitle(parentName || localParentName || '');
+    const isSelfTeacher = Boolean(selfParentName && targetTeacherName === selfParentName);
+
+    const namesMatch = (a: string, b: string) => {
+      if (!a || !b) return false;
+      if (a === b) return true;
+      const aTokens = a.split(/\s+/).filter(Boolean);
+      const bTokens = b.split(/\s+/).filter(Boolean);
+      if (aTokens.length >= 2 && bTokens.length >= 2) {
+        return a.includes(b) || b.includes(a);
+      }
+      return aTokens.includes(b) || bTokens.includes(a);
+    };
+
+    if (targetTeacherName && !isSelfTeacher && conversations.length > 0) {
+      const matchingConvs = conversations
+        .filter((c: any) => {
+          const cTeacherRaw = String(
+            c?.recipient_name || c?.teacher_name || c?.faculty_name || c?.other_party_name || ''
+          ).trim();
+          const cTeacher = stripTitle(cTeacherRaw);
+          if (!cTeacher) return false;
+          if (selfParentName && cTeacher === selfParentName) return false;
+          return namesMatch(cTeacher, targetTeacherName);
+        })
+        .sort((a: any, b: any) => {
+          const ta = new Date(a?.updated_at || a?.latest_message_time || a?.created_at || 0).getTime();
+          const tb = new Date(b?.updated_at || b?.latest_message_time || b?.created_at || 0).getTime();
+          return tb - ta;
+        });
+
+      if (matchingConvs.length > 0) {
+        handledNewParamRef.current = paramKey;
+        setShowModal(false);
+        setSelected(matchingConvs[0]);
+        setMobileView('thread');
+        router.replace('/parent/communication');
+        return;
+      }
+    }
+
+    handledNewParamRef.current = paramKey;
     setPrefilledSubject(subj);
     setPrefilledCategory(cat);
 
     const applyTeacher = (list: Recipient[]) => {
       if (teacherId) {
-        const match = list.find(r => r.teacher_id === teacherId);
-        setPrefilledRecipient(match ?? null);
-      } else {
-        setPrefilledRecipient(null);
+        const match = list.find(r => String(r.teacher_id) === String(teacherId));
+        if (match) {
+          setPrefilledRecipient(match);
+          return;
+        }
       }
+      if (targetTeacherName && !isSelfTeacher) {
+        const nameMatch = list.find(r => {
+          const rName = stripTitle(String(r.name || ''));
+          return namesMatch(rName, targetTeacherName);
+        });
+        setPrefilledRecipient(nameMatch ?? null);
+        return;
+      }
+      setPrefilledRecipient(null);
     };
 
-    if (recipients.length === 0) {
+    if (recipients.length === 0 && studentId) {
       fetchConversationRecipients(studentId).then(data => {
         setRecipients(data);
         applyTeacher(data);
@@ -697,7 +779,7 @@ function CommunicationCenterInner() {
       setShowModal(true);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, studentId]);
+  }, [searchParams, studentId, parentName, conversations]);
 
   useEffect(() => {
     if (showModal && recipients.length === 0) {
@@ -705,23 +787,76 @@ function CommunicationCenterInner() {
     }
   }, [showModal, studentId, recipients.length]);
 
+  const selectedConvId = selected?.conv_id ?? null;
+
   useEffect(() => {
-    if (!selected) return;
+    if (!selectedConvId) return;
+    let cancelled = false;
     const load = async () => {
       setMsgLoading(true);
       try {
-        const data = await fetchConversationMessages(selected.conv_id);
+        const data = await fetchConversationMessages(selectedConvId);
+        if (cancelled) return;
         setMessages(data);
+        setConversations(prev =>
+          prev.map(c => (c.conv_id === selectedConvId ? { ...c, unread_count: 0 } : c)),
+        );
+        setSelected(prev => (prev && prev.conv_id === selectedConvId ? { ...prev, unread_count: 0 } : prev));
       } finally {
-        setMsgLoading(false);
+        if (!cancelled) setMsgLoading(false);
       }
     };
     load();
-  }, [selected]);
+    return () => { cancelled = true; };
+  }, [selectedConvId]);
 
+  // Background poll every 5s so new faculty messages & read states update without page refresh
   useEffect(() => {
+    if (!studentId || !parentId) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        const convList = await fetchConversations(studentId, parentId);
+        if (cancelled) return;
+        setConversations(
+          convList.map((c: Conversation) =>
+            c.conv_id === selectedConvId ? { ...c, unread_count: 0 } : c,
+          ),
+        );
+
+        if (selectedConvId) {
+          const threadMsgs = await fetchConversationMessages(selectedConvId);
+          if (cancelled) return;
+          setMessages(prev => {
+            if (
+              prev.length === threadMsgs.length &&
+              prev[prev.length - 1]?.message_id === threadMsgs[threadMsgs.length - 1]?.message_id &&
+              prev[prev.length - 1]?.is_read === threadMsgs[threadMsgs.length - 1]?.is_read
+            ) {
+              return prev;
+            }
+            return threadMsgs;
+          });
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    };
+
+    const timer = setInterval(poll, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [studentId, parentId, selectedConvId]);
+
+  const lastMessageId = messages[messages.length - 1]?.message_id ?? null;
+  useEffect(() => {
+    if (!lastMessageId) return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [lastMessageId, selectedConvId]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -4,7 +4,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import SpeakBtn from '@/components/SpeakBtn';
-import { fetchRemarksHistory } from '@/lib/api';
+import { fetchRemarksHistory, fetchNotifications } from '@/lib/api';
+import { readNotificationIds, saveNotificationIds, NOTIFICATION_READ_EVENT } from '@/lib/notificationReadState';
 import { useDashboard } from '@/lib/DashboardContext';
 import { useTranslation, useTTS } from '@/lib/multilingual';
 
@@ -121,23 +122,91 @@ export default function RemarksHistory() {
 
   useEffect(() => {
     if (!studentId) { setIsLoading(false); return; }
-    const loadHistory = async () => {
-      setIsLoading(true);
-      setSubj('All Subjects');
+    let cancelled = false;
+
+    const loadHistory = async (showSpinner = true) => {
+      if (showSpinner) setIsLoading(true);
       try {
-        const result = await fetchRemarksHistory(studentId);
-        setRemarks(result || []);
-        const ids = new Set<number>((result || []).map((r: RemarkData) => r.remark_id));
+        const [result, notifs] = await Promise.all([
+          fetchRemarksHistory(studentId),
+          fetchNotifications(studentId).catch(() => []),
+        ]);
+        if (cancelled) return;
+
+        const baseRemarks: RemarkData[] = Array.isArray(result) ? result : [];
+        const existingComments = new Set(
+          baseRemarks.map(r => `${(r.comment ?? '').trim().toLowerCase()}|${(r.teacher_name ?? '').trim().toLowerCase()}`),
+        );
+
+        const readNotifSet = readNotificationIds(parentId || 0, studentId);
+        const matchedTeacherNotifs = (Array.isArray(notifs) ? notifs : []).filter((n: any) => {
+          const t = String(n?.type ?? '').toLowerCase();
+          return t === 'teacher_notification' || t === 'teacher_message' || t === 'message';
+        });
+
+        const teacherNotifRemarks: RemarkData[] = matchedTeacherNotifs
+          .map((n: any, idx: number) => {
+            const rawId = String(n?.id ?? '');
+            const numericPart = parseInt(rawId.replace(/\D+/g, ''), 10);
+            const syntheticId = !Number.isNaN(numericPart) && numericPart > 0 ? -numericPart : -(idx + 1000);
+            const convId = n?.conv_id ?? n?.ticket_id ?? null;
+            return {
+              remark_id: syntheticId,
+              teacher_name: n?.sender_name || n?.teacher_name || 'Faculty',
+              subject: n?.subject || n?.title || 'Faculty Message',
+              comment: n?.message || n?.title || '',
+              date: n?.date || n?.created_at || new Date().toISOString(),
+              ticket_id: convId,
+              is_read: true,
+            };
+          })
+          .filter((item: RemarkData) => {
+            const key = `${item.comment.trim().toLowerCase()}|${item.teacher_name.trim().toLowerCase()}`;
+            return item.comment.trim().length > 0 && !existingComments.has(key);
+          });
+
+        const merged = [...teacherNotifRemarks, ...baseRemarks];
+        setRemarks(merged);
+
+        const prevReadIds = getReadRemarkIds(studentId);
+        const ids = new Set<number>([
+          ...prevReadIds,
+          ...merged.map(r => r.remark_id),
+        ]);
         saveReadRemarkIds(studentId, ids);
         setReadIds(ids);
+
+        const nextNotifIds = new Set<string>(readNotifSet);
+        for (const n of matchedTeacherNotifs) {
+          if (n?.id !== undefined && n?.id !== null) {
+            nextNotifIds.add(String(n.id));
+          }
+        }
+        if (nextNotifIds.size > readNotifSet.size) {
+          saveNotificationIds(parentId || 0, studentId, nextNotifIds);
+        }
       } catch (err) {
         console.error('[SGS] Remarks: failed to load', err);
       } finally {
-        setIsLoading(false);
+        if (!cancelled && showSpinner) setIsLoading(false);
       }
     };
-    loadHistory();
-  }, [studentId]);
+
+    setSubj('All Subjects');
+    loadHistory(true);
+    const interval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        loadHistory(false);
+      }
+    }, 5000);
+    const onRead = () => loadHistory(false);
+    window.addEventListener(NOTIFICATION_READ_EVENT, onRead);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener(NOTIFICATION_READ_EVENT, onRead);
+    };
+  }, [studentId, parentId]);
 
   const subjects = useMemo(
     () => ['All Subjects', ...Array.from(new Set(remarks.map(r => r.subject)))],
@@ -161,10 +230,16 @@ export default function RemarksHistory() {
     setModalRemark(null);
     if (remark.ticket_id) {
       router.push(`/parent/communication?conv=${remark.ticket_id}`);
-    } else {
-      const s = encodeURIComponent(`Re: Teacher Remark - ${remark.subject}`);
-      router.push(`/parent/communication?new=1&subject=${s}&category=Academic`);
+      return;
     }
+    const subjMatch = String(remark.subject || '').match(/message from\s+(.+)$/i);
+    const resolvedTeacher =
+      subjMatch && subjMatch[1].trim()
+        ? subjMatch[1].trim()
+        : (remark.teacher_name && remark.teacher_name.toLowerCase() !== 'faculty' ? remark.teacher_name : '');
+    const s = encodeURIComponent(`Re: Teacher Remark - ${remark.subject}`);
+    const tName = encodeURIComponent(resolvedTeacher);
+    router.push(`/parent/communication?new=1&subject=${s}&category=Academic&teacher_name=${tName}`);
   };
 
   return (

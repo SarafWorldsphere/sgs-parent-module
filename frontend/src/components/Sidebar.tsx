@@ -4,6 +4,9 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { XMarkIcon, ArrowRightOnRectangleIcon } from '@heroicons/react/24/outline';
 import { clearAICache } from '@/lib/aiService';
+import { fetchConversations, fetchNotifications, PARENT_NAME_KEY } from '@/lib/api';
+import { readNotificationIds, NOTIFICATION_READ_EVENT } from '@/lib/notificationReadState';
+import { useDashboard } from '@/lib/DashboardContext';
 
 // ── Logout Confirmation Dialog ────────────────────────────────────────────────
 
@@ -55,9 +58,19 @@ function Toast({ message }: { message: string }) {
 
 export default function Sidebar() {
   const pathname = usePathname();
+  const { studentId: ctxStudentId, parentId: ctxParentId } = useDashboard();
   const [isOpen, setIsOpen] = useState(false);
   const [showLogoutDlg, setShowLogoutDlg] = useState(false);
   const [showToast, setShowToast] = useState(false);
+  const [unreadCommCount, setUnreadCommCount] = useState(0);
+  const [hasUnreadRemarks, setHasUnreadRemarks] = useState(false);
+
+  const effectiveStudentId =
+    ctxStudentId ||
+    (typeof window !== 'undefined' ? Number(localStorage.getItem('sgs_student_id') || 0) : 0);
+  const effectiveParentId =
+    ctxParentId ||
+    (typeof window !== 'undefined' ? Number(localStorage.getItem('sgs_parent_id') || 0) : 0);
 
   // Listen for toggle events dispatched by TopBar's hamburger button
   useEffect(() => {
@@ -70,6 +83,51 @@ export default function Sidebar() {
   useEffect(() => {
     setIsOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!effectiveStudentId) return;
+    let cancelled = false;
+
+    const refreshBadges = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        if (effectiveParentId) {
+          const convs = await fetchConversations(effectiveStudentId, effectiveParentId);
+          if (!cancelled && Array.isArray(convs)) {
+            const totalUnread = convs.reduce(
+              (sum: number, c: any) => sum + (Number(c?.unread_count) || 0),
+              0,
+            );
+            setUnreadCommCount(pathname.startsWith('/parent/communication') ? 0 : totalUnread);
+          }
+        }
+
+        const notifs = await fetchNotifications(effectiveStudentId);
+        if (!cancelled && Array.isArray(notifs)) {
+          const readSet = readNotificationIds(effectiveParentId || 0, effectiveStudentId);
+          const unreadTeacherNotif = notifs.some((n: any) => {
+            const t = String(n?.type ?? '').toLowerCase();
+            const isTeacherMsg = t === 'teacher_notification' || t === 'teacher_message' || t === 'message';
+            return isTeacherMsg && !n?.is_read && !readSet.has(String(n?.id ?? ''));
+          });
+          setHasUnreadRemarks(pathname.startsWith('/parent/remarks') ? false : unreadTeacherNotif);
+        }
+      } catch {
+        // Ignore transient badge poll errors
+      }
+    };
+
+    refreshBadges();
+    const timer = window.setInterval(refreshBadges, 5000);
+    window.addEventListener(NOTIFICATION_READ_EVENT, refreshBadges);
+    window.addEventListener('sgsNoticeRead', refreshBadges);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener(NOTIFICATION_READ_EVENT, refreshBadges);
+      window.removeEventListener('sgsNoticeRead', refreshBadges);
+    };
+  }, [effectiveStudentId, effectiveParentId, pathname]);
 
   const handleLogoutConfirm = () => {
     const sgsUrl = process.env.NEXT_PUBLIC_SGS_URL;
@@ -91,7 +149,6 @@ export default function Sidebar() {
     { name: 'Student Timetable', icon: '📅', path: '/parent/timetable' },
     { name: 'Assessments',          icon: '📝', path: '/parent/assessments' },
     { name: 'Assignments',          icon: '📄', path: '/parent/assignments' },
-    { name: 'Quiz Performance',     icon: '📊', path: '/parent/quiz' },
     { name: 'Teacher Remarks',      icon: '💬', path: '/parent/remarks' },
     { name: 'Notices',              icon: '🔔', path: '/parent/notices' },
     { name: 'Communication Center', icon: '🏫', path: '/parent/communication' },
@@ -138,14 +195,25 @@ export default function Sidebar() {
                 <li key={index}>
                   <Link
                     href={item.path}
-                    className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                    className={`flex items-center gap-2 px-2.5 py-2.5 rounded-lg text-[13px] transition-colors ${
                       isActive
                         ? 'bg-orange-600 text-white'
                         : 'text-slate-300 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     <span>{item.icon}</span>
-                    <span className="font-medium">{item.name}</span>
+                    <span className="font-medium flex-1 truncate">{item.name}</span>
+                    {item.path === '/parent/communication' && unreadCommCount > 0 && (
+                      <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold">
+                        {unreadCommCount > 9 ? '9+' : unreadCommCount}
+                      </span>
+                    )}
+                    {item.path === '/parent/remarks' && hasUnreadRemarks && (
+                      <span
+                        className="ml-auto w-2.5 h-2.5 rounded-full bg-orange-400 ring-2 ring-orange-400/30 shrink-0"
+                        aria-label="New teacher remarks or messages"
+                      />
+                    )}
                   </Link>
                 </li>
               );
