@@ -113,8 +113,14 @@ const BAR_COLORS = [
 
 export default function ParentDashboard() {
   const { studentId, setStudentId, parentId, parentName, language, setLanguage } = useDashboard();
-  const greetName = (parentName ?? 'Parent').replace(/^TEST_/i, '');
-  const greetInitials = greetName.split(/\s+/).map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || 'P';
+  const greetName = (parentName ?? 'Parent').replace(/^TEST_/i, '').trim() || 'Parent';
+  const nameParts = greetName.split(/\s+/).filter(Boolean);
+  const hasTitle = /^(mr\.?|mrs\.?|ms\.?|miss|dr\.?|prof\.?|shri|smt\.?)$/i.test(nameParts[0] ?? '');
+  const greetingLabel =
+    hasTitle && nameParts.length >= 2
+      ? `${nameParts[0]} ${nameParts[nameParts.length - 1]}`
+      : greetName;
+  const greetInitials = greetingLabel.split(/\s+/).map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || 'P';
   const [data,      setData]      = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error,     setError]     = useState<string | null>(null);
@@ -229,8 +235,9 @@ export default function ParentDashboard() {
                   {greetInitials}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs text-slate-400">{timeGreeting()},</p>
-                  <p className="text-lg font-black text-white leading-tight">{greetName} 👋</p>
+                  <p className="text-sm font-semibold text-white leading-snug">
+                    Welcome, {greetingLabel}. Your child&apos;s progress, straight from their teachers &mdash;powered by SWAIS AI.
+                  </p>
                   {studentName && (
                     <p className="text-xs text-slate-400 mt-0.5 truncate">
                       Viewing <span className="font-semibold text-slate-300">{studentName}</span> Dashboard
