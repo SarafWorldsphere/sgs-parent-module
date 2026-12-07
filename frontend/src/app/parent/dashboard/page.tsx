@@ -11,20 +11,16 @@ import { useAIAnalytics } from '@/hooks/useAIAnalytics';
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
+function timeGreeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good Morning' : h < 17 ? 'Good Afternoon' : 'Good Evening';
+}
+
 function fmtDate(iso: string) {
   if (!iso) return '';
   try {
     return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
   } catch { return iso; }
-}
-
-function resolveActivityHref(n: any): string {
-  const rawId = String(n?.id ?? '');
-  const noticeId = n?.notice_id ?? (rawId.startsWith('not_') ? rawId.slice(4) : null);
-  if (noticeId) {
-    return `/parent/notices?open=${encodeURIComponent(String(noticeId))}`;
-  }
-  return n?.link || '/parent/notices';
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────
@@ -91,6 +87,7 @@ function AlertPill({ type, priority }: { type: string; priority?: string }) {
 
 function recIcon(type: string) {
   const map: Record<string, string> = {
+    // attendance: '📅',  // removed – attendance module removed
     task: '📋', academic: '📘', praise: '🌟',
   };
   return map[type] ?? '💡';
@@ -117,12 +114,15 @@ const BAR_COLORS = [
 export default function ParentDashboard() {
   const { studentId, setStudentId, parentId, parentName, language, setLanguage } = useDashboard();
   const greetName = (parentName ?? 'Parent').replace(/^TEST_/i, '').trim() || 'Parent';
+  const greetInitials = greetName.split(/\s+/).map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || 'P';
   const [data,      setData]      = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error,     setError]     = useState<string | null>(null);
 
   const { status: aiStatus, analysis, errorType, generate } = useAIAnalytics('all', parentId);
 
+  // Translate AI insight — holds null until translated so panel stays in
+  // loading state (no English flash). Language switch never regenerates AI.
   const { displayed: translatedInsight, translating: translatingInsight } =
     useTranslatedText(analysis, language);
   const panelStatus = aiStatus === 'success' && translatingInsight ? 'loading' : aiStatus;
@@ -141,16 +141,17 @@ export default function ParentDashboard() {
     load();
   }, [studentId]);
 
+  // ── Extract real data ────────────────────────────────────────────────────
   const studentName    = data?.student?.full_name  ?? '';
   const className      = data?.student?.class_name ?? '';
   const section        = data?.student?.section    ?? '';
   const greetingName   = (data?.parent_greeting?.display_name || greetName).trim() || greetName;
-  const greetInitials  = greetingName.split(/\s+/).map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || 'P';
   const greetingBrand  = (data?.parent_greeting?.company_name || 'SWAIS AI').trim() || 'SWAIS AI';
   const greetingLine   =
     (data?.parent_greeting?.message || '').trim() ||
     `Welcome, ${greetingName}. Your child’s progress, straight from their teachers —powered by ${greetingBrand}.`;
-
+  // const attendancePct  = data?.attendance_trend?.percentage ?? '—'; // removed – attendance module removed
+  // const attendanceHeat = data?.attendance_heat ?? '';               // removed – attendance module removed
   const pendingCount   = data?.daily_summary?.assignments_pending ?? 0;
   const noticesCount   = data?.daily_summary?.notices_today ?? 0;
   const alerts         = (data?.alerts                ?? []) as any[];
@@ -162,6 +163,7 @@ export default function ParentDashboard() {
   const weakest        = data?.performance_summary?.weakest_subject   ?? null;
   const avgScore       = data?.performance_summary?.avg_score         ?? null;
 
+  // Compute avg quiz % from quiz list if schema field not yet populated
   const quizList   = (data?.quiz ?? []) as any[];
   const computedAvg = quizList.length > 0
     ? Math.round(
@@ -174,6 +176,7 @@ export default function ParentDashboard() {
     : null;
   const displayAvg = avgScore ?? computedAvg;
 
+  // Stable source arrays — only rebuild when underlying data changes
   const alertMsgTexts  = useMemo(() => alerts.map((a: any)   => a.message      ?? ''), [alerts]);
   const deadTitleTexts = useMemo(() => deadlines.map((d: any) => d.title        ?? ''), [deadlines]);
   const recMsgTexts    = useMemo(() => recs.map((r: any)      => r.message      ?? ''), [recs]);
@@ -186,6 +189,7 @@ export default function ParentDashboard() {
 
   const translating = translatingAlerts || translatingDeadlines || translatingRecs || translatingInsight;
 
+  // Learning Progress: combine assignment completion (60%) + quiz avg (40%)
   const assignmentCompletion = data?.assignment_completion_pct ?? null;
   const combinedLearning =
     assignmentCompletion !== null && displayAvg !== null
@@ -224,17 +228,19 @@ export default function ParentDashboard() {
             <div className="bg-red-500/10 text-red-400 p-6 rounded-xl text-center border border-red-500/20">{error}</div>
           ) : (
             <>
-              {/* ── Welcome Line Box ── */}
+              {/* ── Greeting Box Palette ── */}
               <div className="bg-white/5 rounded-2xl border border-white/10 p-4 flex items-center gap-4">
                 <div className="w-12 h-12 rounded-full bg-orange-200 flex items-center justify-center text-orange-700 font-black text-base border-2 border-orange-100 shrink-0">
                   {greetInitials}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm sm:text-base font-bold text-white leading-snug">
+                  <p className="text-xs text-slate-400">{timeGreeting()},</p>
+                  <p className="text-lg font-black text-white leading-tight">{greetName} 👋</p>
+                  <p className="text-xs sm:text-sm text-slate-200 mt-1 leading-snug">
                     {greetingLine}
                   </p>
                   {studentName && (
-                    <p className="text-xs text-slate-400 mt-1 truncate">
+                    <p className="text-xs text-slate-400 mt-0.5 truncate">
                       Viewing <span className="font-semibold text-slate-300">{studentName}</span> Dashboard
                       {className && (
                         <span className="text-slate-500">
@@ -246,6 +252,7 @@ export default function ParentDashboard() {
                 </div>
               </div>
 
+              {/* Translating indicator */}
               {translating && (
                 <div className="flex items-center gap-2 text-[11px] text-orange-500 font-semibold px-1">
                   <span className="w-3 h-3 rounded-full border-2 border-orange-400 border-t-transparent animate-spin inline-block" />
@@ -454,8 +461,8 @@ export default function ParentDashboard() {
                       const ns = notifStyle(n.type);
                       return (
                         <Link
-                          key={n.id ?? i}
-                          href={resolveActivityHref(n)}
+                          key={i}
+                          href={n.link || '#'}
                           className="flex flex-col items-center text-center gap-1.5 p-3 rounded-xl bg-white/5 border border-white/10 hover:border-orange-500/40 hover:bg-orange-500/10 transition-all"
                         >
                           <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-lg shrink-0">
