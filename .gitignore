@@ -103,3 +103,9 @@ SCHEMA_AND_MODELS_REFERENCE.md
 RUN_SETUP_GUIDE.md
 TECH_STACK_REFERENCE.md
 API_FLOW_REFERENCE.md
+# Local backups, release snapshots, and virtualenvs
+.backup-parent-*/
+.release-parent-*/
+backend/venv_backup/
+**/__pycache__/
+*.pyc
