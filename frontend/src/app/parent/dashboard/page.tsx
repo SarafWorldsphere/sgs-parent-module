@@ -113,7 +113,7 @@ const BAR_COLORS = [
 
 export default function ParentDashboard() {
   const { studentId, setStudentId, parentId, parentName, language, setLanguage } = useDashboard();
-  const greetName = (parentName ?? 'Parent').replace(/^TEST_/i, '').trim() || 'Parent';
+  const greetName = (parentName ?? 'Parent').replace(/^TEST_/i, '');
   const greetInitials = greetName.split(/\s+/).map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || 'P';
   const [data,      setData]      = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -145,11 +145,6 @@ export default function ParentDashboard() {
   const studentName    = data?.student?.full_name  ?? '';
   const className      = data?.student?.class_name ?? '';
   const section        = data?.student?.section    ?? '';
-  const greetingName   = (data?.parent_greeting?.display_name || greetName).trim() || greetName;
-  const greetingBrand  = (data?.parent_greeting?.company_name || 'SWAIS AI').trim() || 'SWAIS AI';
-  const greetingLine   =
-    (data?.parent_greeting?.message || '').trim() ||
-    `Welcome, ${greetingName}. Your child’s progress, straight from their teachers —powered by ${greetingBrand}.`;
   // const attendancePct  = data?.attendance_trend?.percentage ?? '—'; // removed – attendance module removed
   // const attendanceHeat = data?.attendance_heat ?? '';               // removed – attendance module removed
   const pendingCount   = data?.daily_summary?.assignments_pending ?? 0;
@@ -228,7 +223,7 @@ export default function ParentDashboard() {
             <div className="bg-red-500/10 text-red-400 p-6 rounded-xl text-center border border-red-500/20">{error}</div>
           ) : (
             <>
-              {/* ── Greeting Box Palette ── */}
+              {/* ── Greeting ── */}
               <div className="bg-white/5 rounded-2xl border border-white/10 p-4 flex items-center gap-4">
                 <div className="w-12 h-12 rounded-full bg-orange-200 flex items-center justify-center text-orange-700 font-black text-base border-2 border-orange-100 shrink-0">
                   {greetInitials}
@@ -236,9 +231,6 @@ export default function ParentDashboard() {
                 <div className="flex-1 min-w-0">
                   <p className="text-xs text-slate-400">{timeGreeting()},</p>
                   <p className="text-lg font-black text-white leading-tight">{greetName} 👋</p>
-                  <p className="text-xs sm:text-sm text-slate-200 mt-1 leading-snug">
-                    {greetingLine}
-                  </p>
                   {studentName && (
                     <p className="text-xs text-slate-400 mt-0.5 truncate">
                       Viewing <span className="font-semibold text-slate-300">{studentName}</span> Dashboard
