@@ -1,6 +1,6 @@
 // ════════════════════════════════════════════════════════════════════════════
 // ORPHANED COMPONENT — AcademicHealthWidget
-// Was: displayed an "Academic Health" status card (Good/Average/Needs Attention)
+// Was : displayed an "Academic Health" status card (Good/Average/Needs Attention)
 // on the old dashboard, driven by AcademicHealthSchema.
 // Removed during: dashboard redesign (fake-data cleanup).
 // Not imported by: any page or component.
