@@ -683,7 +683,8 @@ export default function AssessmentsPage() {
                   </div>
                 </div>
 
-                {/* AI Performance Summary */}
+                {/* AI Performance Summary (disabled) */}
+                {false && (
                 <div className="rounded-2xl border border-white/10 p-4 bg-white/5">
                   <div className="flex items-center gap-2 mb-3">
                     <span className="text-lg">✨</span>
@@ -698,6 +699,7 @@ export default function AssessmentsPage() {
                     insightLabel={`AI Insight — ${dM[3] ?? modalData?.subject ?? ''}`}
                   />
                 </div>
+                )}
 
               </div>
             </div>

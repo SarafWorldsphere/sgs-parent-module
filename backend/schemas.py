@@ -487,6 +487,7 @@ class AssessmentResultSchema(BaseModel):
     title:             str
     assessment_type:   str
     subject:           str
+    class_name:        Optional[str] = "-"
     chapter_name:      str
     teacher_name:      str
     assessment_date:   str   # "15 Jan 2025" — display
