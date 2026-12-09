@@ -229,21 +229,32 @@ export default function ParentDashboard() {
             <div className="bg-red-500/10 text-red-400 p-6 rounded-xl text-center border border-red-500/20">{error}</div>
           ) : (
             <>
-              {/* ── Greeting ── */}
-              <div className="bg-white/5 rounded-2xl border border-white/10 p-4 flex items-center gap-4">
-                <div className="w-12 h-12 rounded-full bg-orange-200 flex items-center justify-center text-orange-700 font-black text-base border-2 border-orange-100 shrink-0">
-                  {greetInitials}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-white leading-snug">
-                    Welcome, {greetingLabel}. Your child&apos;s progress, straight from their teachers &mdash;powered by SWAIS AI.
+              {/* Greeting */}
+              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#2482e0] via-[#13b0d3] to-[#2385e6] p-6 sm:p-7 shadow-lg border border-white/15">
+                <div className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full bg-white/10" />
+                <div className="pointer-events-none absolute right-6 -bottom-14 h-36 w-36 rounded-full bg-white/10" />
+                <div className="pointer-events-none absolute left-1/2 top-3 h-12 w-12 rounded-full bg-white/10" />
+
+                <div className="relative z-10 flex flex-col gap-2.5">
+                  <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-white/20 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                    AI-Powered Parent Portal
+                  </span>
+
+                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight">
+                    Welcome, {greetingLabel} &#128075;
+                  </h1>
+
+                  <p className="text-sm sm:text-base text-white/95 font-medium max-w-2xl leading-relaxed">
+                    Your child&apos;s progress, straight from their teachers &mdash; powered by SWAIS AI.
                   </p>
+
                   {studentName && (
-                    <p className="text-xs text-slate-400 mt-0.5 truncate">
-                      Viewing <span className="font-semibold text-slate-300">{studentName}</span> Dashboard
+                    <p className="text-xs sm:text-sm text-white/90 pt-0.5 truncate">
+                      Viewing <span className="font-bold text-white">{studentName}</span> Dashboard
                       {className && (
-                        <span className="text-slate-500">
-                          {' '}· Class {className}{section ? ` – ${section}` : ''}
+                        <span className="text-white/85">
+                          {' '}&#183; Class {className}{section ? ` – ${section}` : ''}
                         </span>
                       )}
                     </p>

@@ -224,7 +224,7 @@ export default function AssignmentsPage() {
               <p className="text-sm mt-0.5" style={{color:'#94A3B8'}}>Track, submit, and monitor all assignments.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {aiStatus !== 'disabled' && (
+              {false && aiStatus !== 'disabled' && (
                 <button
                   onClick={() => { setAiModal(true); if (aiStatus === 'idle') generateReport(); }}
                   className="text-white text-sm font-bold px-4 py-2.5 rounded-xl shadow-sm hover:opacity-90 transition-opacity flex items-center gap-2"
@@ -616,7 +616,7 @@ export default function AssignmentsPage() {
       )}
 
       {/* AI Insights Modal */}
-      {aiModal && (
+      {false && aiModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{background:'rgba(0,0,0,0.45)'}}>
           <div className="bg-slate-800 border border-white/10 rounded-2xl shadow-2xl w-full max-w-lg flex flex-col" style={{maxHeight:'85vh'}}>
             {/* Modal header */}

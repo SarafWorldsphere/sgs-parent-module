@@ -9,3 +9,4 @@ PyJWT
 boto3
 pytest
 httpx
+boto3==1.43.103

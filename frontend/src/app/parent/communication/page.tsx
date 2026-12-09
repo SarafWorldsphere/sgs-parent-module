@@ -321,7 +321,29 @@ function NewConversationModal({
   onClose: () => void;
   onCreate: (conv: Conversation) => void;
 }) {
+  const uniqueRecipients = useMemo(() => {
+    const seen = new Set<string>();
+    return recipients.filter(r => {
+      const key = String(r.name || '')
+        .replace(/^(mr\.|mrs\.|ms\.|miss\.|dr\.|prof\.|shri|smt\.)\s*/i, '')
+        .trim()
+        .toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [recipients]);
+
   const [recipient,   setRecipient]   = useState<Recipient | null>(prefilledRecipient);
+
+  useEffect(() => {
+    if (prefilledRecipient) {
+      const matched = uniqueRecipients.find(
+        r => r.name.trim().toLowerCase() === prefilledRecipient.name.trim().toLowerCase()
+      );
+      setRecipient(matched ?? prefilledRecipient);
+    }
+  }, [prefilledRecipient, uniqueRecipients]);
   const [category,    setCategory]    = useState(prefilledCategory || 'Academic');
   const [subject,     setSubject]     = useState(prefilledSubject || '');
   const [firstMsg,    setFirstMsg]    = useState('');
@@ -410,10 +432,10 @@ function NewConversationModal({
               Who would you like to contact?
             </label>
             <div className="max-h-40 overflow-y-auto space-y-1.5 border border-white/10 rounded-xl p-2">
-              {recipients.length === 0 ? (
+              {uniqueRecipients.length === 0 ? (
                 <p className="text-sm text-slate-400 text-center py-4">Loading…</p>
               ) : (
-                recipients.map((r, i) => (
+                uniqueRecipients.map((r, i) => (
                   <button
                     key={i}
                     type="button"
@@ -718,7 +740,7 @@ function CommunicationCenterInner() {
       return aTokens.includes(b) || bTokens.includes(a);
     };
 
-    if (targetTeacherName && !isSelfTeacher && conversations.length > 0) {
+    if (targetTeacherName && conversations.length > 0) {
       const matchingConvs = conversations
         .filter((c: any) => {
           const cTeacherRaw = String(
@@ -726,7 +748,6 @@ function CommunicationCenterInner() {
           ).trim();
           const cTeacher = stripTitle(cTeacherRaw);
           if (!cTeacher) return false;
-          if (selfParentName && cTeacher === selfParentName) return false;
           return namesMatch(cTeacher, targetTeacherName);
         })
         .sort((a: any, b: any) => {
@@ -757,7 +778,7 @@ function CommunicationCenterInner() {
           return;
         }
       }
-      if (targetTeacherName && !isSelfTeacher) {
+      if (targetTeacherName) {
         const nameMatch = list.find(r => {
           const rName = stripTitle(String(r.name || ''));
           return namesMatch(rName, targetTeacherName);

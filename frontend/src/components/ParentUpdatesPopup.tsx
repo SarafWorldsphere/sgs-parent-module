@@ -23,7 +23,7 @@ export default function ParentUpdatesPopup({ updates, selected, onOpen, onClose,
         <div className={styles.track} style={{ animationDuration: `${duration}s` }}>
           {[0, 1].map(copy => <div className={styles.group} key={copy} aria-hidden={copy === 1 ? true : undefined}>
             {updates.map(item => <button type="button" key={item.id} tabIndex={copy ? -1 : 0} onClick={() => onOpen(item)}>
-              <span className={styles.badge}>{item.type === 'announcement' ? 'Notice' : 'Teacher message'}</span>
+              <span className={styles.badge}>Notice</span>
               <strong>{item.title}</strong><span>{item.message}</span>
             </button>)}
           </div>)}

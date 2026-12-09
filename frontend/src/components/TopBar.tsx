@@ -132,6 +132,11 @@ export default function TopBar({
   }, [showNotifications, showProfile]);
 
   const unreadNotifications = notificationScope === `${parentId}:${studentId}` ? notifications.filter((n: any) => !n.is_read && !readIds.has(n.id)) : [];
+  const latestUpdateItems = unreadNotifications.filter((n: any) => {
+    const t = String(n?.type ?? '').toLowerCase();
+    const id = String(n?.id ?? '').toLowerCase();
+    return t !== 'teacher_notification' && t !== 'message' && t !== 'teacher_message' && !id.startsWith('msg_');
+  });
   const unreadCount = unreadNotifications.length;
 
   const markOneRead = (id: string) => {
@@ -323,7 +328,7 @@ export default function TopBar({
       </header>
       <ParentUpdatesPopup
         key={`${parentId}:${studentId}`}
-        updates={unreadNotifications}
+        updates={latestUpdateItems}
         selected={selectedUpdate?.scope === `${parentId}:${studentId}` ? selectedUpdate.item : null}
         onOpen={item => { setSelectedUpdate({ scope: `${parentId}:${studentId}`, item }); markOneRead(item.id); }}
         onClose={() => setSelectedUpdate(null)}
