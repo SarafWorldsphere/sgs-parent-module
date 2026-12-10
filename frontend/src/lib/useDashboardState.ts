@@ -83,9 +83,10 @@ export function useDashboardState() {
     // no token, leave studentId at 0 so nothing is fetched — otherwise a
     // stale sgs_student_id from an earlier visit would show that child's data
     // to whoever opens the page next.
-    if (token && !handed && savedStudent) {
-      const sid = Number(savedStudent);
-      if (sid > 0) setStudentId(sid);
+    const savedParent = Number(localStorage.getItem('sgs_parent_id') || 0);
+    if (token && !handed && savedParent > 0) {
+      const scopedStudent = Number(localStorage.getItem(`sgs_student_id_${savedParent}`) || savedStudent || 0);
+      if (scopedStudent > 0) setStudentId(scopedStudent);
     }
 
     if (!token) {
@@ -105,6 +106,16 @@ export function useDashboardState() {
     fetchMe()
       .then((me) => {
         if (cancelled) return;
+        const prevParent = Number(localStorage.getItem('sgs_parent_id') || 0);
+        if (prevParent && prevParent !== me.parent_id) {
+          localStorage.removeItem('sgs_student_id');
+          setStudentId(0);
+        }
+        const scopedSid = Number(localStorage.getItem(`sgs_student_id_${me.parent_id}`) || 0);
+        if (scopedSid > 0) {
+          setStudentId(scopedSid);
+          localStorage.setItem('sgs_student_id', String(scopedSid));
+        }
         setParentId(me.parent_id);
         setParentName(me.full_name);
         localStorage.setItem('sgs_parent_id', String(me.parent_id));
@@ -130,6 +141,10 @@ export function useDashboardState() {
   const updateStudentId = (id: number) => {
     setStudentId(id);
     localStorage.setItem('sgs_student_id', id.toString());
+    const activePid = parentId || Number(localStorage.getItem('sgs_parent_id') || 0);
+    if (activePid > 0 && id > 0) {
+      localStorage.setItem(`sgs_student_id_${activePid}`, id.toString());
+    }
     console.log('[SGS] studentId updated →', id);
   };
 

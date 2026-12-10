@@ -1,20 +1,21 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { fetchParentChildren } from '@/lib/api';
+
+interface ChildItem {
+  student_id: number;
+  full_name: string;
+  class_name: string;
+  section: string;
+  roll_no?: string | null;
+  admission_no?: string | null;
+}
 
 interface ChildSelectorProps {
   currentStudentId: number;
   onSelect: (id: number) => void;
   disabled?: boolean;
-  /**
-   * parentId = 0 means "not yet loaded from localStorage".
-   * The component will show a placeholder and skip fetching until
-   * a real (> 0) parentId is provided.
-   *
-   * Set via: localStorage.setItem('sgs_parent_id', '<id>')  then refresh.
-   * Discover seeded IDs via: GET /debug/seeded-parents
-   */
   parentId?: number;
 }
 
@@ -24,11 +25,12 @@ export default function ChildSelector({
   disabled,
   parentId = 0,
 }: ChildSelectorProps) {
-  const [children, setChildren] = useState<any[]>([]);
+  const [children, setChildren] = useState<ChildItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Skip fetch when parentId is 0 (not yet set in localStorage).
     if (!parentId) {
       setLoading(false);
       return;
@@ -38,13 +40,9 @@ export default function ChildSelector({
       setLoading(true);
       try {
         const data = await fetchParentChildren(parentId);
-        console.log('[SGS] ChildSelector: parent', parentId, '→', data.length, 'children', data);
-        setChildren(data);
+        setChildren(data ?? []);
 
-        // Auto-select the first child when the current studentId is not in the list
-        // (covers fresh load with studentId=0 and parent switch).
-        if (data.length > 0 && !data.find((c: any) => c.student_id === currentStudentId)) {
-          console.log('[SGS] ChildSelector: auto-selecting student_id', data[0].student_id);
+        if (data?.length > 0 && !data.find((c: ChildItem) => c.student_id === currentStudentId)) {
           onSelect(data[0].student_id);
         }
       } catch (error) {
@@ -55,16 +53,31 @@ export default function ChildSelector({
     };
 
     loadChildren();
-  // Re-run only when parentId changes (not on every onSelect reference churn).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parentId]);
 
-  // ── Skeleton while loading ────────────────────────────────────────────────
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [open]);
+
   if (loading) {
-    return <div className="h-14 w-48 bg-gray-200 animate-pulse rounded-full" />;
+    return <div className="h-14 w-64 bg-white/10 animate-pulse rounded-2xl" />;
   }
 
-  // ── Parent ID not set — show a hint for the developer ────────────────────
   if (!parentId) {
     return (
       <div className="flex items-center gap-2 text-xs text-gray-400 font-medium px-3 py-2 bg-gray-50 rounded-full border border-gray-200">
@@ -74,7 +87,6 @@ export default function ChildSelector({
     );
   }
 
-  // ── No children returned for this parent ─────────────────────────────────
   if (children.length === 0) {
     return (
       <div className="flex items-center gap-2 text-xs text-gray-400 font-medium px-3 py-2 bg-gray-50 rounded-full border border-gray-200">
@@ -84,36 +96,88 @@ export default function ChildSelector({
     );
   }
 
-  // ── Normal dropdown ───────────────────────────────────────────────────────
-  const activeChild = children.find(c => c.student_id === currentStudentId);
+  const activeChild = children.find(c => c.student_id === currentStudentId) ?? children[0];
+  const formatSubline = (child: ChildItem) => {
+    const roll = (child.roll_no || child.admission_no || '').trim() || '—';
+    const adm = (child.admission_no || '').trim() || '—';
+    return `Roll No: ${roll} • Adm No: ${adm}`;
+  };
 
   return (
-    <div className="flex flex-col min-w-0 flex-1 max-w-[220px]">
-      <label className="text-xs font-semibold text-gray-500 mb-1 ml-1">Select Child</label>
-      <div className="flex items-center bg-white border border-gray-200 rounded-full px-3 py-1.5 shadow-sm min-w-0">
-        <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 font-bold mr-2">
-          {activeChild?.full_name?.charAt(0) || 'S'}
+    <div ref={containerRef} className="relative flex flex-col min-w-0 flex-1 max-w-[360px]">
+      <label className="text-xs font-semibold text-slate-400 mb-1 ml-1">Select Child</label>
+      <button
+        type="button"
+        disabled={disabled || loading}
+        onClick={() => setOpen(prev => !prev)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="flex items-center gap-2.5 bg-white border border-gray-200 rounded-2xl px-3.5 py-2 shadow-sm min-w-0 text-left hover:border-orange-300 transition-colors disabled:opacity-50 cursor-pointer"
+      >
+        <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 font-bold shrink-0">
+          {activeChild?.full_name?.replace(/^TEST_/i, '').charAt(0) || 'S'}
         </div>
-        <select
-          value={currentStudentId}
-          onChange={e => onSelect(Number(e.target.value))}
-          disabled={disabled || loading}
-          className="bg-transparent focus:outline-none disabled:opacity-50 text-gray-800 text-sm font-semibold appearance-none pr-6 cursor-pointer min-w-0 truncate"
-          style={{
-            backgroundImage:
-              'url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'currentColor\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3e%3cpolyline points=\'6 9 12 15 18 9\'%3e%3c/polyline%3e%3c/svg%3e")',
-            backgroundRepeat: 'no-repeat',
-            backgroundPosition: 'right center',
-            backgroundSize: '1em',
-          }}
+        <div className="min-w-0 flex-1">
+          <p className="text-gray-900 text-xs sm:text-sm font-bold truncate leading-tight">
+            {activeChild.full_name} &bull; {activeChild.class_name} {activeChild.section}
+          </p>
+          <p className="text-[11px] text-gray-500 font-medium truncate leading-tight mt-0.5">
+            {formatSubline(activeChild)}
+          </p>
+        </div>
+        <svg
+          className={`w-4 h-4 text-gray-500 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         >
-          {children.map(child => (
-            <option key={child.student_id} value={child.student_id}>
-              {child.full_name} • {child.class_name} {child.section}
-            </option>
-          ))}
-        </select>
-      </div>
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          className="absolute left-0 top-full mt-1.5 w-full min-w-[270px] bg-white border border-gray-200 rounded-2xl shadow-xl z-50 overflow-hidden py-1"
+        >
+          {children.map(child => {
+            const isSelected = child.student_id === activeChild.student_id;
+            return (
+              <button
+                key={child.student_id}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                onClick={() => {
+                  onSelect(child.student_id);
+                  setOpen(false);
+                }}
+                className={`w-full text-left flex items-center gap-2.5 px-3.5 py-2.5 transition-colors ${
+                  isSelected ? 'bg-orange-50' : 'hover:bg-gray-50'
+                }`}
+              >
+                <div className="w-7 h-7 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 text-xs font-bold shrink-0">
+                  {child.full_name?.replace(/^TEST_/i, '').charAt(0) || 'S'}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-gray-900 text-xs sm:text-sm font-bold truncate leading-tight">
+                    {child.full_name} &bull; {child.class_name} {child.section}
+                  </p>
+                  <p className="text-[11px] text-gray-500 font-medium truncate leading-tight mt-0.5">
+                    {formatSubline(child)}
+                  </p>
+                </div>
+                {isSelected && (
+                  <span className="text-orange-600 font-bold text-sm shrink-0">&#10003;</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import SpeakBtn from '@/components/SpeakBtn';
 import { fetchNoticesHistory } from '@/lib/api';
@@ -15,6 +14,7 @@ type NoticeData = {
   notice_date: string;
   applicable_class: string;
   posted_by_name: string;
+  posted_by_user_id?: number | null;
   is_read?: boolean;
 };
 
@@ -40,49 +40,88 @@ function NoticeModal({
   displayTitle,
   displayText,
   onClose,
-  onTalkToTeacher,
 }: {
   notice: NoticeData;
   displayTitle: string;
   displayText: string;
   onClose: () => void;
-  onTalkToTeacher: () => void;
 }) {
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm"
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="bg-slate-800 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh] border border-white/10">
-        <div className="flex justify-between items-center px-6 py-4 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="text-xl shrink-0" style={{ color: '#F97316' }}>📢</span>
+      <div className="bg-slate-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh] border border-white/10 ring-1 ring-white/5">
+        {/* Top Accent Strip */}
+        <div className="h-1 w-full bg-gradient-to-r from-orange-500 via-amber-400 to-orange-500/30 shrink-0" />
+
+        {/* Header */}
+        <div className="flex justify-between items-start px-6 pt-5 pb-4 border-b border-white/10 shrink-0">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500/20 to-amber-500/10 border border-orange-500/25 flex items-center justify-center shrink-0 text-lg mt-0.5">
+              📢
+            </div>
             <div className="min-w-0">
-              <h3 className="font-bold text-white break-words">{displayTitle}</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Posted by {notice.posted_by_name} · {notice.notice_date}
-              </p>
+              <h3 className="font-bold text-white text-lg leading-snug tracking-tight break-words">
+                {displayTitle}
+              </h3>
+              <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-400">
+                <span>Posted by <span className="text-slate-300 font-medium">{notice.posted_by_name}</span></span>
+                <span className="text-slate-600">&bull;</span>
+                <span>{notice.notice_date}</span>
+                {notice.applicable_class && (
+                  <>
+                    <span className="text-slate-600">&bull;</span>
+                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[11px] font-medium text-slate-300">
+                      {notice.applicable_class}
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white text-xl font-bold leading-none shrink-0 ml-3">×</button>
-        </div>
-        <div className="p-6 overflow-y-auto flex-1">
-          <p className="text-sm font-medium text-slate-300 leading-relaxed whitespace-pre-line">{displayText}</p>
-        </div>
-        <div className="px-6 pb-6 pt-2 shrink-0 flex gap-3">
           <button
             onClick={onClose}
-            className="flex-1 py-2.5 rounded-xl border font-semibold text-sm text-slate-300 hover:bg-white/10 transition-colors"
-            style={{ borderColor: 'rgba(255,255,255,0.15)' }}
+            aria-label="Close notice"
+            className="text-slate-400 hover:text-white hover:bg-white/10 rounded-lg w-8 h-8 flex items-center justify-center text-lg leading-none transition-colors shrink-0 ml-3 cursor-pointer"
+          >
+            &times;
+          </button>
+        </div>
+
+        {/* Notice Body */}
+        <div className="px-6 py-6 overflow-y-auto flex-1">
+          <p className="text-[15px] text-slate-200 leading-7 whitespace-pre-line">
+            {displayText}
+          </p>
+        </div>
+
+        {/* Footer with School Administrator Note */}
+        <div className="px-6 py-4 bg-slate-950/60 border-t border-white/10 shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 text-sm text-slate-300">
+            <svg
+              className="w-5 h-5 text-orange-400/90 shrink-0 mt-0.5 sm:mt-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="16" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12.01" y2="8" />
+            </svg>
+            <span className="leading-relaxed">
+              For further details or queries, please contact the{' '}
+              <span className="text-white font-semibold tracking-wide">SCHOOL ADMINISTRATOR</span>.
+            </span>
+          </div>
+          <button
+            onClick={onClose}
+            className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-semibold text-xs transition-all shrink-0 self-end sm:self-auto cursor-pointer"
           >
             Close
-          </button>
-          <button
-            onClick={onTalkToTeacher}
-            className="flex-1 py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors"
-            style={{ color: '#EA580C', background: '#FFF7ED', border: '1px solid #FED7AA' }}
-          >
-            💬 Talk to Teacher
           </button>
         </div>
       </div>
@@ -93,7 +132,6 @@ function NoticeModal({
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function NoticesHistory() {
-  const router = useRouter();
   const { studentId, setStudentId, parentId, language, setLanguage } = useDashboard();
   const [notices,     setNotices]     = useState<NoticeData[]>([]);
   const [isLoading,   setIsLoading]   = useState(true);
@@ -173,12 +211,6 @@ export default function NoticesHistory() {
     setReadIds(next);
     saveReadNoticeIds(studentId, next);
     window.dispatchEvent(new CustomEvent('sgsNoticeRead', { detail: { noticeId, sid: studentId } }));
-  };
-
-  const handleTalkToTeacher = (notice: NoticeData) => {
-    setModalNotice(null);
-    const s = encodeURIComponent(`Re: Notice - ${notice.notice_title}`);
-    router.push(`/parent/communication?new=1&subject=${s}&category=Academic`);
   };
 
   return (
@@ -302,7 +334,6 @@ export default function NoticesHistory() {
           displayTitle={modalNotice.displayTitle}
           displayText={modalNotice.displayText}
           onClose={() => setModalNotice(null)}
-          onTalkToTeacher={() => handleTalkToTeacher(modalNotice.notice)}
         />
       )}
     </div>

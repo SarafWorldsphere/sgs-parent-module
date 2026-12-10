@@ -513,8 +513,14 @@ export default function AssignmentsPage() {
               <button
                 onClick={()=>{
                   const subject = encodeURIComponent(`Re: ${drawer.assignment_title} (${drawer.subject})`);
-                  const teacherParam = drawer.teacher_user_id ? `&teacher_id=${drawer.teacher_user_id}` : '';
-                  router.push(`/parent/communication?new=1&subject=${subject}&category=Academic${teacherParam}`);
+                  const rawTeacher = (drawer.teacher_name || '').trim();
+                  const tName = rawTeacher && rawTeacher !== '–' && rawTeacher !== '—'
+                    ? `&teacher_name=${encodeURIComponent(rawTeacher)}`
+                    : '';
+                  const tUid = drawer.teacher_user_id
+                    ? `&teacher_user_id=${encodeURIComponent(String(drawer.teacher_user_id))}`
+                    : '';
+                  router.push(`/parent/communication?new=1&subject=${subject}&category=Academic${tName}${tUid}`);
                   setDrawer(null);
                 }}
                 className="px-4 py-2.5 rounded-xl font-semibold text-sm border transition-colors hover:border-blue-400 hover:text-blue-600 flex items-center gap-1.5"

@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import SpeakBtn from '@/components/SpeakBtn';
-import { fetchRemarksHistory, fetchNotifications } from '@/lib/api';
+import { fetchRemarksHistory, fetchNotifications, fetchConversationRecipients } from '@/lib/api';
 import { readNotificationIds, saveNotificationIds, NOTIFICATION_READ_EVENT } from '@/lib/notificationReadState';
 import { useDashboard } from '@/lib/DashboardContext';
 import { useTranslation, useTTS } from '@/lib/multilingual';
@@ -12,12 +12,27 @@ import { useTranslation, useTTS } from '@/lib/multilingual';
 type RemarkData = {
   remark_id: number;
   teacher_name: string;
+  teacher_user_id?: number | null;
   subject: string;
   comment: string;
   date: string;
   ticket_id?: number | null;
   is_read?: boolean;
 };
+
+type TeacherOption = {
+  teacher_id: string;
+  recipient_user_id: number | null;
+  name: string;
+  role: string;
+};
+
+const normalizeTeacherName = (raw: string): string =>
+  raw
+    .replace(/^(mr\.|mrs\.|ms\.|miss\.|dr\.|prof\.|shri|smt\.)\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 
 const COLORS = [
   { dot: '#22C55E', bg: '#DCFCE7', text: '#166534' },
@@ -109,7 +124,33 @@ export default function RemarksHistory() {
   const { studentId, setStudentId, parentId, language, setLanguage } = useDashboard();
   const [remarks,     setRemarks]     = useState<RemarkData[]>([]);
   const [isLoading,   setIsLoading]   = useState(true);
-  const [subj,        setSubj]        = useState('All Subjects');
+  const [selectedTeacher, setSelectedTeacher] = useState<string>('ALL');
+  const [classTeachers,   setClassTeachers]   = useState<TeacherOption[]>([]);
+
+  useEffect(() => {
+    setSelectedTeacher('ALL');
+    setClassTeachers([]);
+    if (!studentId) return;
+    let cancelled = false;
+    fetchConversationRecipients(studentId)
+      .then(list => {
+        if (cancelled) return;
+        const seen = new Set<string>();
+        const unique: TeacherOption[] = [];
+        for (const t of (Array.isArray(list) ? list : []) as TeacherOption[]) {
+          const norm = normalizeTeacherName(t.name || '');
+          const key = t.recipient_user_id != null ? `u:${t.recipient_user_id}` : `n:${norm}`;
+          if (!norm || seen.has(key)) continue;
+          seen.add(key);
+          unique.push(t);
+        }
+        setClassTeachers(unique);
+      })
+      .catch(() => {
+        if (!cancelled) setClassTeachers([]);
+      });
+    return () => { cancelled = true; };
+  }, [studentId]);
   const [readIds,     setReadIds]     = useState<Set<number>>(new Set());
   const [modalRemark, setModalRemark] = useState<{ remark: RemarkData; displayText: string } | null>(null);
 
@@ -150,9 +191,16 @@ export default function RemarksHistory() {
             const numericPart = parseInt(rawId.replace(/\D+/g, ''), 10);
             const syntheticId = !Number.isNaN(numericPart) && numericPart > 0 ? -numericPart : -(idx + 1000);
             const convId = n?.conv_id ?? n?.ticket_id ?? null;
+            const rawSender = String(n?.sender_name || n?.teacher_name || '').trim();
+            const titleText = String(n?.subject || n?.title || '');
+            const fromMatch = titleText.match(/message from\s+(.+)$/i);
+            const resolvedSender =
+              rawSender && rawSender.toLowerCase() !== 'faculty' && rawSender.toLowerCase() !== 'teacher'
+                ? rawSender
+                : (fromMatch && fromMatch[1].trim() ? fromMatch[1].trim() : 'Faculty');
             return {
               remark_id: syntheticId,
-              teacher_name: n?.sender_name || n?.teacher_name || 'Faculty',
+              teacher_name: resolvedSender,
               subject: n?.subject || n?.title || 'Faculty Message',
               comment: n?.message || n?.title || '',
               date: n?.date || n?.created_at || new Date().toISOString(),
@@ -191,8 +239,6 @@ export default function RemarksHistory() {
         if (!cancelled && showSpinner) setIsLoading(false);
       }
     };
-
-    setSubj('All Subjects');
     loadHistory(true);
     const interval = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -208,15 +254,49 @@ export default function RemarksHistory() {
     };
   }, [studentId, parentId]);
 
-  const subjects = useMemo(
-    () => ['All Subjects', ...Array.from(new Set(remarks.map(r => r.subject)))],
-    [remarks],
-  );
-
   const filtered = useMemo(() => {
-    if (subj === 'All Subjects') return remarks;
-    return remarks.filter(r => r.subject === subj);
-  }, [remarks, subj]);
+    if (selectedTeacher === 'ALL') return remarks;
+    const allFilterTeachers: TeacherOption[] = Array.from(
+      new Map<string, TeacherOption>([
+        ...classTeachers.map(t => [normalizeTeacherName(t.name), t] as const),
+        ...remarks
+          .filter(r => r.teacher_name && !['teacher', 'faculty', 'admin'].includes(r.teacher_name.trim().toLowerCase()))
+          .map(r => [
+            normalizeTeacherName(r.teacher_name),
+            {
+              teacher_id: r.teacher_user_id ? `u-${r.teacher_user_id}` : `r-${normalizeTeacherName(r.teacher_name)}`,
+              recipient_user_id: r.teacher_user_id ?? null,
+              name: r.teacher_name.trim(),
+              role: 'Teacher',
+            },
+          ] as const),
+      ]).values()
+    );
+    const chosen = allFilterTeachers.find(t => t.teacher_id === selectedTeacher);
+    if (!chosen) return remarks;
+    const targetNorm = normalizeTeacherName(chosen.name);
+    return remarks.filter(r => {
+      if (
+        chosen.recipient_user_id != null &&
+        r.teacher_user_id != null &&
+        Number(chosen.recipient_user_id) === Number(r.teacher_user_id)
+      ) {
+        return true;
+      }
+      const subjMatch = String(r.subject || '').match(/message from\s+(.+)$/i);
+      const rawRemarkTeacher =
+        subjMatch && subjMatch[1].trim()
+          ? subjMatch[1].trim()
+          : (r.teacher_name || '');
+      const remarkNorm = normalizeTeacherName(rawRemarkTeacher);
+      if (!targetNorm || !remarkNorm) return false;
+      return (
+        remarkNorm === targetNorm ||
+        remarkNorm.includes(targetNorm) ||
+        targetNorm.includes(remarkNorm)
+      );
+    });
+  }, [remarks, selectedTeacher, classTeachers]);
 
   const commentTexts = useMemo(
     () => filtered.map(r => r.comment),
@@ -239,7 +319,8 @@ export default function RemarksHistory() {
         : (remark.teacher_name && remark.teacher_name.toLowerCase() !== 'faculty' ? remark.teacher_name : '');
     const s = encodeURIComponent(`Re: Teacher Remark - ${remark.subject}`);
     const tName = encodeURIComponent(resolvedTeacher);
-    router.push(`/parent/communication?new=1&subject=${s}&category=Academic&teacher_name=${tName}`);
+    const uidPart = remark.teacher_user_id ? `&teacher_user_id=${encodeURIComponent(String(remark.teacher_user_id))}` : '';
+    router.push(`/parent/communication?new=1&subject=${s}&category=Academic&teacher_name=${tName}${uidPart}`);
   };
 
   return (
@@ -278,13 +359,33 @@ export default function RemarksHistory() {
               <div className="flex items-center gap-2 rounded-xl px-4 py-2" style={{background:'#1e293b',border:'1px solid rgba(255,255,255,0.1)'}}>
                 <span className="text-slate-400">🔻</span>
                 <select
-                  value={subj}
-                  onChange={e => setSubj(e.target.value)}
+                  value={selectedTeacher}
+                  onChange={e => setSelectedTeacher(e.target.value)}
                   className="border-none outline-none text-sm font-bold text-white min-w-[120px] cursor-pointer appearance-none"
                   style={{background:'#1e293b',color:'#F8FAFC'}}
                 >
-                  {subjects.map(s => <option key={s} value={s} style={{background:'#1e293b',color:'#F8FAFC'}}>{s}</option>)}
-                </select>
+              <option value="ALL" className="bg-slate-800 text-white">All Teachers</option>
+              {Array.from(
+                new Map<string, TeacherOption>([
+                  ...classTeachers.map(t => [normalizeTeacherName(t.name), t] as const),
+                  ...remarks
+                    .filter(r => r.teacher_name && !['teacher', 'faculty', 'admin'].includes(r.teacher_name.trim().toLowerCase()))
+                    .map(r => [
+                      normalizeTeacherName(r.teacher_name),
+                      {
+                        teacher_id: r.teacher_user_id ? `u-${r.teacher_user_id}` : `r-${normalizeTeacherName(r.teacher_name)}`,
+                        recipient_user_id: r.teacher_user_id ?? null,
+                        name: r.teacher_name.trim(),
+                        role: 'Teacher',
+                      },
+                    ] as const),
+                ]).values()
+              ).map(t => (
+                <option key={t.teacher_id} value={t.teacher_id} className="bg-slate-800 text-white">
+                  {t.name}
+                </option>
+              ))}
+            </select>
               </div>
             </div>
           </div>

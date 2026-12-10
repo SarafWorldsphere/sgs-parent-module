@@ -204,6 +204,31 @@ def list_conversations(student_id: int, db: Session = Depends(get_db), current: 
 @router.post("/conversations", response_model=ConversationSummarySchema)
 def create_conversation(body: CreateConversationSchema, db: Session = Depends(get_db), current: ParentMaster = Depends(get_current_parent_or_demo)):
     verify_student_ownership(db, current, body.student_id)
+    resolved_user_id = body.recipient_user_id
+    if resolved_user_id is None and body.recipient_name:
+        matched_user = (
+            db.query(UsersMaster)
+            .filter(UsersMaster.full_name.ilike(body.recipient_name.strip()))
+            .first()
+        )
+        if matched_user:
+            resolved_user_id = matched_user.user_id
+        else:
+            tm_row = db.execute(
+                text(f"""
+                    SELECT u.user_id
+                    FROM {DB_PREFIX}teacher_master t
+                    JOIN {DB_PREFIX}users_masters u
+                      ON LOWER(TRIM(COALESCE(t.email_id, ''))) = LOWER(TRIM(COALESCE(u.email_id, '')))
+                    WHERE LOWER(TRIM(COALESCE(t.full_name, ''))) = LOWER(TRIM(:tname))
+                      AND u.is_active = TRUE
+                    LIMIT 1
+                """),
+                {"tname": body.recipient_name.strip()},
+            ).first()
+            if tm_row:
+                resolved_user_id = tm_row[0]
+
     ref = f"CONV-{str(uuid.uuid4())[:8].upper()}"
     ticket = SupportTicket(
         ticket_number=ref,
@@ -212,9 +237,7 @@ def create_conversation(body: CreateConversationSchema, db: Session = Depends(ge
         subject=body.subject,
         category=body.category,
         recipient_name=body.recipient_name,
-        # The picker hands the client a real user_id; store it rather than
-        # relying on the name to identify the teacher later.
-        recipient_user_id=body.recipient_user_id,
+        recipient_user_id=resolved_user_id,
         priority="MEDIUM",
         status="OPEN",
     )

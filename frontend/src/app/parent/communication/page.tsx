@@ -308,6 +308,7 @@ function NewConversationModal({
   prefilledSubject = '',
   prefilledCategory = 'Academic',
   prefilledRecipient = null,
+  lockRecipient = false,
   onClose,
   onCreate,
 }: {
@@ -318,6 +319,7 @@ function NewConversationModal({
   prefilledSubject?: string;
   prefilledCategory?: string;
   prefilledRecipient?: Recipient | null;
+  lockRecipient?: boolean;
   onClose: () => void;
   onCreate: (conv: Conversation) => void;
 }) {
@@ -399,7 +401,7 @@ function NewConversationModal({
   };
 
   const subjectPlaceholder = isLeaveRequest
-    ? 'e.g. Riya Sharma Leave Request'
+    ? 'e.g. Student Leave Request'
     : 'e.g. Question about last week\'s Mathematics homework';
 
   const msgPlaceholder = isLeaveRequest
@@ -429,42 +431,61 @@ function NewConversationModal({
           {/* Select recipient */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-2">
-              Who would you like to contact?
+              {lockRecipient ? 'Recipient Teacher' : 'Who would you like to contact?'}
             </label>
-            <div className="max-h-40 overflow-y-auto space-y-1.5 border border-white/10 rounded-xl p-2">
-              {uniqueRecipients.length === 0 ? (
-                <p className="text-sm text-slate-400 text-center py-4">Loading…</p>
-              ) : (
-                uniqueRecipients.map((r, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => {
-                      if (r.recipient_user_id !== null) {
-                        setRecipient(r);
-                      }
-                    }}
-                    disabled={r.recipient_user_id === null}
-                    className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${
-                      recipient?.name === r.name
-                        ? 'bg-orange-500/10 border border-orange-500/40'
-                        : 'hover:bg-white/10 border border-transparent'
-                    }`}
-                  >
+            {lockRecipient ? (
+              <div className="border border-orange-500/40 bg-orange-500/10 rounded-xl px-3.5 py-2.5 flex items-center gap-3">
+                {recipient ? (
+                  <>
                     <div className="w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center text-white text-[11px] font-black shrink-0">
-                      {initials(r.name)}
+                      {initials(recipient.name)}
                     </div>
                     <div>
-                      <p className="text-sm font-semibold text-white">{r.name}</p>
-                      <p className="text-[11px] text-slate-400">{r.role}</p>
+                      <p className="text-sm font-semibold text-white">{recipient.name}</p>
+                      <p className="text-[11px] text-slate-300">{recipient.role}</p>
                     </div>
-                    {recipient?.name === r.name && (
-                      <span className="ml-auto text-orange-500 text-base">✓</span>
-                    )}
-                  </button>
-                ))
-              )}
-            </div>
+                    <span className="ml-auto text-orange-400 text-xs font-bold">Selected</span>
+                  </>
+                ) : (
+                  <p className="text-sm text-slate-300 py-1">Loading teacher…</p>
+                )}
+              </div>
+            ) : (
+              <div className="max-h-40 overflow-y-auto space-y-1.5 border border-white/10 rounded-xl p-2">
+                {uniqueRecipients.length === 0 ? (
+                  <p className="text-sm text-slate-400 text-center py-4">Loading…</p>
+                ) : (
+                  uniqueRecipients.map((r, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        if (r.recipient_user_id !== null) {
+                          setRecipient(r);
+                        }
+                      }}
+                      disabled={r.recipient_user_id === null}
+                      className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${
+                        recipient?.name === r.name
+                          ? 'bg-orange-500/10 border border-orange-500/40'
+                          : 'hover:bg-white/10 border border-transparent'
+                      }`}
+                    >
+                      <div className="w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center text-white text-[11px] font-black shrink-0">
+                        {initials(r.name)}
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-white">{r.name}</p>
+                        <p className="text-[11px] text-slate-400">{r.role}</p>
+                      </div>
+                      {recipient?.name === r.name && (
+                        <span className="ml-auto text-orange-500 text-base">✓</span>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           {/* Category */}
@@ -598,8 +619,9 @@ function CommunicationCenterInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [isLoading,     setIsLoading]     = useState(true);
+  const [conversations,  setConversations]  = useState<Conversation[]>([]);
+  const [isLoading,      setIsLoading]      = useState(true);
+  const [convsLoadedKey, setConvsLoadedKey] = useState<string>('');
   const [selected,      setSelected]      = useState<Conversation | null>(null);
   const [messages,      setMessages]      = useState<Message[]>([]);
   const [msgLoading,    setMsgLoading]    = useState(false);
@@ -668,6 +690,7 @@ function CommunicationCenterInner() {
       console.log('[SGS] CommunicationCenter: loading conversations for student', studentId, 'parent', parentId);
       const data = await fetchConversations(studentId, parentId);
       setConversations(data);
+      setConvsLoadedKey(`${parentId}:${studentId}`);
     } finally {
       setIsLoading(false);
     }
@@ -698,6 +721,7 @@ function CommunicationCenterInner() {
       handledNewParamRef.current = '';
       return;
     }
+    if (isLoading || !studentId || !parentId || convsLoadedKey !== `${parentId}:${studentId}`) return;
 
     const paramKey = searchParams.toString();
     if (handledNewParamRef.current === paramKey && conversations.length === 0) {
@@ -707,7 +731,9 @@ function CommunicationCenterInner() {
     const subj = searchParams.get('subject') ?? '';
     const cat = searchParams.get('category') ?? 'Academic';
     const teacherId = searchParams.get('teacher_id');
-    const teacherNameParam = (searchParams.get('teacher_name') ?? '').trim().toLowerCase();
+    const teacherUserId = searchParams.get('teacher_user_id');
+    const rawTeacherDisplay = (searchParams.get('teacher_name') ?? '').trim();
+    const teacherNameParam = rawTeacherDisplay.toLowerCase();
 
     const stripTitle = (v: string) =>
       v.replace(/^(mr\.|mrs\.|ms\.|miss\.|dr\.|prof\.|shri|smt\.)\s*/i, '').trim().toLowerCase();
@@ -771,8 +797,17 @@ function CommunicationCenterInner() {
     setPrefilledCategory(cat);
 
     const applyTeacher = (list: Recipient[]) => {
+      if (teacherUserId) {
+        const uidMatch = list.find(r => r.recipient_user_id !== null && String(r.recipient_user_id) === String(teacherUserId));
+        if (uidMatch) {
+          setPrefilledRecipient(uidMatch);
+          return;
+        }
+      }
       if (teacherId) {
-        const match = list.find(r => String(r.teacher_id) === String(teacherId));
+        const match = list.find(
+          r => String(r.teacher_id) === String(teacherId) || (r.recipient_user_id !== null && String(r.recipient_user_id) === String(teacherId))
+        );
         if (match) {
           setPrefilledRecipient(match);
           return;
@@ -783,8 +818,19 @@ function CommunicationCenterInner() {
           const rName = stripTitle(String(r.name || ''));
           return namesMatch(rName, targetTeacherName);
         });
-        setPrefilledRecipient(nameMatch ?? null);
-        return;
+        if (nameMatch) {
+          setPrefilledRecipient(nameMatch);
+          return;
+        }
+        if (rawTeacherDisplay && teacherNameParam !== 'faculty' && teacherNameParam !== 'teacher' && teacherNameParam !== 'admin' && teacherNameParam !== 'admin') {
+          setPrefilledRecipient({
+            teacher_id: teacherId || `remark-${targetTeacherName}`,
+            recipient_user_id: teacherUserId ? Number(teacherUserId) : null,
+            name: rawTeacherDisplay,
+            role: 'Subject Teacher',
+          });
+          return;
+        }
       }
       setPrefilledRecipient(null);
     };
@@ -800,7 +846,7 @@ function CommunicationCenterInner() {
       setShowModal(true);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, studentId, parentName, conversations]);
+  }, [searchParams, studentId, parentName, conversations, isLoading, parentId, convsLoadedKey]);
 
   useEffect(() => {
     if (showModal && recipients.length === 0) {
@@ -1174,6 +1220,7 @@ function CommunicationCenterInner() {
           prefilledSubject={prefilledSubject}
           prefilledCategory={prefilledCategory}
           prefilledRecipient={prefilledRecipient}
+          lockRecipient={Boolean(prefilledRecipient && (searchParams.get('teacher_name') || searchParams.get('teacher_id')))}
           onClose={() => {
             setShowModal(false);
             setRecipients([]);

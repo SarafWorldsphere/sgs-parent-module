@@ -1,5 +1,7 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
+
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -124,6 +126,7 @@ const SkeletonAssessmentCard = () => (
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function AssessmentsPage() {
+  const router = useRouter();
   const { studentId, setStudentId, parentId, language, setLanguage } = useDashboard();
 
   const [assessments, setAssessments] = useState<Assessment[]>([]);
@@ -622,6 +625,19 @@ export default function AssessmentsPage() {
                 <div className="w-10 h-10 rounded-full flex items-center justify-center text-xl bg-white/10">
                   📝
                 </div>
+                {modalData.teacher_name && modalData.teacher_name !== '—' && modalData.teacher_name !== '–' && (
+                  <button
+                    onClick={() => {
+                      const subj = encodeURIComponent(`Re: ${modalData.title} (${modalData.subject})`);
+                      const tName = encodeURIComponent(modalData.teacher_name.trim());
+                      setModalData(null);
+                      router.push(`/parent/communication?new=1&subject=${subj}&category=Academic&teacher_name=${tName}`);
+                    }}
+                    className="px-4 py-2.5 rounded-xl font-semibold text-sm border border-blue-400/30 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25 transition-colors flex items-center gap-1.5"
+                  >
+                    💬 Talk to Teacher
+                  </button>
+                )}
                 <button
                   onClick={() => setModalData(null)}
                   className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-white/10 hover:text-white transition-colors text-xl font-bold"

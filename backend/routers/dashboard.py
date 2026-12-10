@@ -98,11 +98,16 @@ def get_parent_children(parent_id: int, db: Session = Depends(get_db), current: 
 
     result = []
     for student, class_info in children_query:
+        raw_roll = (getattr(student, "roll_no", None) or "").strip()
+        raw_adm = (getattr(student, "admission_no", None) or "").strip()
+        effective_roll = raw_roll or raw_adm or None
         result.append(MappedChildSchema(
             student_id=student.student_id,
             full_name=student.full_name,
             class_name=class_info.class_name if class_info else "Unknown Class",
-            section=student.section or ""
+            section=student.section or "",
+            roll_no=effective_roll,
+            admission_no=raw_adm or None,
         ))
     logger.info("[parents/children] parent_id=%s → %d children found", parent_id, len(result))
     return result
@@ -380,6 +385,7 @@ def get_remarks_history(student_id: int, db: Session = Depends(get_db), current:
         all_remarks.append({
             "remark_id": idx,
             "teacher_name": teacher_name or "Teacher",
+            "teacher_user_id": sub.assignment.assigned_by if getattr(sub, "assignment", None) else None,
             "subject": subject_name,
             "comment": sub.teacher_remarks.strip(),
             "date_obj": remark_date,
@@ -394,6 +400,7 @@ def get_remarks_history(student_id: int, db: Session = Depends(get_db), current:
         all_remarks.append({
             "remark_id": idx,
             "teacher_name": msg.sender_name or "Teacher",
+            "teacher_user_id": ticket.recipient_user_id,
             "subject": ticket.subject or "General",
             "comment": msg.message.strip(),
             "date_obj": remark_date,
@@ -462,8 +469,8 @@ def get_notices_history(student_id: int, db: Session = Depends(get_db), current:
             notice_text=n.notice_text.strip(),
             notice_date=n.notice_date.strftime("%d %b %Y") if n.notice_date else (n.created_at.strftime("%d %b %Y") if n.created_at else ""),
             applicable_class=n.applicable_class or "All",
-            posted_by_name=t or "Admin"
-        ) for n, t in notices_query
+            posted_by_name=t or "Admin",
+            posted_by_user_id=n.posted_by,) for n, t in notices_query
     ]
     logger.info("[notices/history] student_id=%s class=%s → %d notices", student_id, class_name, len(result))
     return result
