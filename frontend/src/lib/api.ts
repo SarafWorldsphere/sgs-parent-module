@@ -342,6 +342,9 @@ export const createConversation = async (payload: {
   /** users_masters.user_id of the teacher written to — how the faculty side
    *  finds this conversation. Null only when the picker could not resolve one. */
   recipient_user_id: number | null;
+  /** teacher_master.teacher_id of the teacher picked: the reliable link,
+   *  since SGS teachers have no users_masters row. */
+  recipient_teacher_id?: string | null;
   first_message: string;
 }) => {
   const response = await api.post('/comm/conversations', payload);

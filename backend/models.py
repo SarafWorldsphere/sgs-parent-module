@@ -373,6 +373,11 @@ class SupportTicket(Base):
     # other's messages about a child. The faculty side joins on this column.
     # Nullable because older rows may have an ambiguous or unmatched name.
     recipient_user_id = Column(BigInteger, nullable=True, index=True)
+    # sgs_teacher_master.teacher_id of the teacher on this conversation
+    # (faculty sql/0013). The reliable link: SGS teachers have no users_masters
+    # row, so recipient_user_id is usually empty. Set here when a parent picks
+    # a teacher, and by faculty Inform Parent when a teacher writes first.
+    recipient_teacher_id = Column(String, nullable=True, index=True)
     created_at     = Column(DateTime, default=datetime.utcnow)
     updated_at     = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

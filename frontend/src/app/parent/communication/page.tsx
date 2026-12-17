@@ -36,6 +36,10 @@ interface Conversation {
   latest_message_time: string | null;
   latest_sender: string | null;
   unread_count: number;
+  /** The teacher on this conversation and the subject(s) they take in this
+   *  child's class, e.g. "Mathematics". Null for an office or old row. */
+  recipient_teacher_id?: string | null;
+  teacher_subject?: string | null;
 }
 
 interface Message {
@@ -78,6 +82,10 @@ const CATEGORY_COLOR: Record<string, string> = {
   'Exam / Test':     'bg-red-100 text-red-600',
   'General Enquiry': 'bg-gray-100 text-gray-600',
   'PTM Request':     'bg-pink-100 text-pink-700',
+  // Sent by a teacher from Faculty → Inform Parent
+  'Performance Update': 'bg-indigo-100 text-indigo-700',
+  'Attendance Alert':   'bg-amber-100 text-amber-700',
+  'General Notice':     'bg-slate-100 text-slate-700',
 };
 
 const FILTER_TABS = ['All', 'Unread', 'Academic', 'Leave Request', 'General Enquiry'];
@@ -308,9 +316,17 @@ function ConvItem({
               {timeAgo(conv.latest_message_time ?? conv.updated_at, timeLabels)}
             </span>
           </div>
-          <p className="text-xs text-slate-400 truncate mt-0.5">
-            {displaySubject ?? conv.subject}
-          </p>
+          {conv.teacher_subject && (
+            <p className="text-[11px] font-semibold text-orange-300 truncate">
+              {conv.teacher_subject}
+            </p>
+          )}
+          <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+            {categoryBadge(conv.category)}
+            <p className="text-xs text-slate-400 truncate">
+              {displaySubject ?? conv.subject}
+            </p>
+          </div>
           <div className="flex items-center justify-between mt-1 gap-2">
             <p
               className={`text-[11px] truncate flex-1 ${
@@ -493,6 +509,11 @@ function NewConversationModal({
         // conversation can only be matched to a teacher by name, and a name is
         // not identity.
         recipient_user_id: recipient.recipient_user_id,
+        // The teacher by id: what identifies them on SGS, where teachers have
+        // no users_masters row. A 'remark-' id is a placeholder, not a teacher.
+        recipient_teacher_id: recipient.teacher_id && !recipient.teacher_id.startsWith('remark-')
+          ? recipient.teacher_id
+          : null,
         first_message:  finalMsg,
       });
       onCreate(conv);
@@ -562,14 +583,9 @@ function NewConversationModal({
                     <button
                       key={i}
                       type="button"
-                      onClick={() => {
-                        if (r.recipient_user_id !== null) {
-                          setRecipient(r);
-                        }
-                      }}
-                      disabled={r.recipient_user_id === null}
+                      onClick={() => setRecipient(r)}
                       className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${
-                        recipient?.name === r.name
+                        recipient?.teacher_id === r.teacher_id
                           ? 'bg-orange-500/10 border border-orange-500/40'
                           : 'hover:bg-white/10 border border-transparent'
                       }`}
@@ -581,7 +597,7 @@ function NewConversationModal({
                         <p className="text-sm font-semibold text-white">{translatedRecipientNames[i] ?? r.name}</p>
                         <p className="text-[11px] text-slate-400">{r.role}</p>
                       </div>
-                      {recipient?.name === r.name && (
+                      {recipient?.teacher_id === r.teacher_id && (
                         <span className="ml-auto text-orange-500 text-base">✓</span>
                       )}
                     </button>
@@ -1221,6 +1237,9 @@ function CommunicationCenterInner() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-bold text-white text-sm">
                         {convTranslations[selected.conv_id]?.recipientName ?? selected.recipient_name}
+                        {selected.teacher_subject && (
+                          <span className="font-semibold text-orange-300"> · {selected.teacher_subject}</span>
+                        )}
                       </h3>
                       {categoryBadge(selected.category, categoryLabels[CATEGORIES.indexOf(selected.category)] ?? selected.category)}
                       <span

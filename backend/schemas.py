@@ -407,6 +407,10 @@ class ConversationSummarySchema(BaseModel):
     latest_message_time: Optional[str] = None
     latest_sender: Optional[str] = None
     unread_count: int = 0
+    # The teacher on the conversation, by id, and the subject(s) they take in
+    # this child's class, so a card reads "Nekkala Siva · Mathematics".
+    recipient_teacher_id: Optional[str] = None
+    teacher_subject: Optional[str] = None
 
 class ConversationMessageSchema(BaseModel):
     message_id: int
@@ -427,6 +431,9 @@ class CreateConversationSchema(BaseModel):
     # user_id. Optional so an older client that sends only the name keeps
     # working; without it the conversation cannot be routed to a teacher.
     recipient_user_id: Optional[int] = None
+    # teacher_master.teacher_id from the recipient picker. Identifies the
+    # teacher even when they have no users_masters row (all of SGS).
+    recipient_teacher_id: Optional[str] = None
     first_message: str
 
 class SendConversationMessageSchema(BaseModel):
