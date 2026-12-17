@@ -29,6 +29,11 @@ const S: Record<string, { bg: string; text: string; border: string }> = {
 const TABS = ['All','Upcoming','Ongoing','Submitted','Graded','Overdue'] as const;
 type Tab = typeof TABS[number];
 
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/TEST_/gi, '').replace(/_/g, ' ').replace(/\\s+/g, ' ').trim();
+}
+
 const fmt = (d?: string|null) => d ? new Date(d).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '–';
 
 const daysTag = (due: string, status: string) => {
@@ -40,13 +45,101 @@ const daysTag = (due: string, status: string) => {
   return {t:`${d} days left`,c:d<=7?'#EA580C':'#6B7280'};
 };
 
-const Badge = ({status}:{status:string}) => {
+const Badge = ({status, label}:{status:string; label?:string}) => {
   const s = S[status]||{bg:'#F3F4F6',text:'#374151',border:'#D1D5DB'};
-  return <span style={{background:s.bg,color:s.text,border:`1px solid ${s.border}`}} className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg">{status}</span>;
+  return <span style={{background:s.bg,color:s.text,border:`1px solid ${s.border}`}} className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg">{label ?? status}</span>;
 };
 
 export default function AssignmentsPage() {
   const { studentId, setStudentId, parentId, language, setLanguage } = useDashboard();
+
+  const { displayed: assignmentTexts } = useTranslation(
+    [
+      'Assignments',
+      'Track, submit, and monitor all assignments.',
+      'AI Insights',
+      'New Submission',
+      'Total',
+      'All assignments',
+      'Ongoing',
+      'Due within 7 days',
+      'Submitted',
+      'done',
+      'Overdue',
+      'Need attention',
+      'Graded',
+      'Marks received',
+      'All Subjects',
+      'All Status',
+      'Search by title, subject, chapter...',
+      'Clear',
+      'All',
+      'Upcoming',
+      'Submitted On',
+      'Marks',
+      'Status',
+      'Action',
+      'No assignments found',
+      'Try adjusting your filters',
+      'View',
+      'Showing',
+      'of',
+      'assignments',
+      'Description',
+      'No text description provided.',
+      'Loading…',
+      'View Description PDF',
+      'Assignment Information',
+      'Teacher',
+      'Due Date',
+      'Submitted On',
+      'Not submitted',
+      'Marks Obtained',
+      'Total Marks',
+      'Chapter',
+      'Assignment overdue by',
+      'Assignment is overdue.',
+      'Due in',
+      'Assignment is currently active.',
+      'Upcoming',
+      'Submission sent. Waiting for teacher evaluation.',
+      'Assignment evaluated successfully.',
+      'Teacher Remarks',
+      'Feedback from',
+      'No remarks added yet.',
+      'Student Submission',
+      'Submitted Answer',
+      'Submitted on',
+      'Attachment',
+      'No submission uploaded yet.',
+      'Click the button below to submit.',
+      'Submit Assignment',
+      'Update Submission',
+      'marks received',
+      'Ask Teacher',
+      'Close',
+      'Select Assignment',
+      'Choose an assignment',
+      'Due',
+      'Submitting for',
+      'Change',
+      'Submission Text',
+      'Write your answer or describe your submission...',
+      'Google Drive Link',
+      'optional',
+      'Paste a Google Drive or Google Docs link',
+      'Please enter a valid Google Drive link.',
+      'Accepted: drive.google.com · docs.google.com (HTTPS only)',
+      'Submitting…',
+      'Submitted successfully!',
+      'Submission failed.',
+      'No attachment found for this assignment.',
+      'Generate AI Report',
+      'AI Assignment Summary',
+      'Generate AI Summary',
+    ],
+    language
+  );
   const { status: aiStatus, report, errorType: aiErrorType, generate: generateReport } = useAIAssignmentReport(parentId);
   const router = useRouter();
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -76,7 +169,7 @@ export default function AssignmentsPage() {
       if (result?.url) {
         window.open(result.url, '_blank', 'noopener,noreferrer');
       } else {
-        notify('No attachment found for this assignment.', false);
+        notify(assignmentTexts[78], false);
       }
     } finally {
       setAttachmentLoading(false);
@@ -135,26 +228,34 @@ export default function AssignmentsPage() {
 
   // ── Translation: table rows (parallel arrays indexed by rows position) ──
   // Must be after `rows` useMemo to avoid temporal dead zone on the deps array.
-  const rowTitleTexts   = useMemo(() => rows.map(a => a.assignment_title),   [rows]);
-  const rowChapterTexts = useMemo(() => rows.map(a => a.chapter_name ?? ''),  [rows]);
-  const rowSubjectTexts = useMemo(() => rows.map(a => a.subject),             [rows]);
+  const rowTitleTexts   = useMemo(() => rows.map(a => cleanDisplayText(a.assignment_title)),   [rows]);
+  const rowChapterTexts = useMemo(() => rows.map(a => cleanDisplayText(a.chapter_name ?? '')),  [rows]);
+  const rowSubjectTexts = useMemo(() => rows.map(a => cleanDisplayText(a.subject)),             [rows]);
 
   const { displayed: dispRowTitles   } = useTranslation(rowTitleTexts,   language);
   const { displayed: dispRowChapters } = useTranslation(rowChapterTexts, language);
   const { displayed: dispRowSubjects } = useTranslation(rowSubjectTexts, language);
+
+  const { displayed: translatedSubjects } = useTranslation(subjects.map(cleanDisplayText), language);
+  const statusOptionTexts = ['All Status', 'Upcoming', 'Ongoing', 'Submitted', 'Graded', 'Overdue'];
+  const { displayed: translatedStatusOptions } = useTranslation(statusOptionTexts, language);
+  const tabTexts = ['All', 'Upcoming', 'Ongoing', 'Submitted', 'Graded', 'Overdue'];
+  const { displayed: translatedTabs } = useTranslation(tabTexts, language);
+  const tableHeadingTexts = ['Assignment', 'Subject', 'Due Date', 'Submitted On', 'Marks', 'Status', 'Action'];
+  const { displayed: translatedTableHeadings } = useTranslation(tableHeadingTexts, language);
 
   // ── Translation: open drawer (flat array, indexed 0-6) ────────────────
   // [0] title  [1] chapter  [2] subject  [3] description
   // [4] teacher_remarks  [5] submission_text  [6] teacher_name
   // `drawer` is useState so it is always initialised — no TDZ risk.
   const drawerTextArr = useMemo(() => drawer ? [
-    drawer.assignment_title,
-    drawer.chapter_name   ?? '',
-    drawer.subject,
-    drawer.assignment_text ?? '',
-    drawer.teacher_remarks ?? '',
-    drawer.submission_text ?? '',
-    drawer.teacher_name   ?? '',
+    cleanDisplayText(drawer.assignment_title),
+    cleanDisplayText(drawer.chapter_name ?? ''),
+    cleanDisplayText(drawer.subject),
+    cleanDisplayText(drawer.assignment_text ?? ''),
+    cleanDisplayText(drawer.teacher_remarks ?? ''),
+    cleanDisplayText(drawer.submission_text ?? ''),
+    cleanDisplayText(drawer.teacher_name ?? ''),
   ] : [], [drawer]);
 
   const { displayed: dD } = useTranslation(drawerTextArr, language);
@@ -162,9 +263,9 @@ export default function AssignmentsPage() {
   // ── Translation: submit modal target (flat array, indexed 0-2) ────────
   // [0] title  [1] subject  [2] teacher_name
   const targetTextArr = useMemo(() => target ? [
-    target.assignment_title,
-    target.subject,
-    target.teacher_name ?? '',
+    cleanDisplayText(target.assignment_title),
+    cleanDisplayText(target.subject),
+    cleanDisplayText(target.teacher_name ?? ''),
   ] : [], [target]);
 
   const { displayed: dT } = useTranslation(targetTextArr, language);
@@ -174,11 +275,17 @@ export default function AssignmentsPage() {
     useTranslatedText(report, language);
   const reportPanelStatus = aiStatus === 'success' && translatingReport ? 'loading' : aiStatus;
 
+  const dueTagTexts = useMemo(
+    () => rows.map(a => daysTag(a.due_date, a.status)?.t ?? ''),
+    [rows]
+  );
+  const { displayed: translatedDueTags } = useTranslation(dueTagTexts, language);
+
   const doSubmit = async () => {
     if(!text.trim()||!target) return;
     const trimmedLink = driveLink.trim();
     if (trimmedLink && !validateGoogleDriveUrl(trimmedLink)) {
-      setDriveLinkError('Please enter a valid Google Drive link.');
+      setDriveLinkError(assignmentTexts[73]);
       return;
     }
     setDriveLinkError('');
@@ -193,8 +300,8 @@ export default function AssignmentsPage() {
       const up = await submitAssignment(payload);
       setAssignments(p=>p.map(a=>a.assignment_id===up.assignment_id?up:a));
       if(drawer?.assignment_id===up.assignment_id) setDrawer(up);
-      await load(); setModal(false); setText(''); setDriveLink(''); setDriveLinkError(''); notify('Submitted successfully!');
-    } catch { notify('Submission failed.',false); }
+      await load(); setModal(false); setText(''); setDriveLink(''); setDriveLinkError(''); notify(assignmentTexts[76]);
+    } catch { notify(assignmentTexts[77],false); }
     finally { setSubmitting(false); }
   };
 
@@ -203,7 +310,7 @@ export default function AssignmentsPage() {
   const cards = [
     {label:'Total',val:analytics.total,note:'All assignments',icon:'📋',c:'#6366F1'},
     {label:'Ongoing',val:analytics.pending,note:'Due within 7 days',icon:'⚡',c:'#0369A1'},
-    {label:'Submitted',val:analytics.submitted+analytics.graded,note:`${analytics.completion_pct}% done`,icon:'✅',c:'#15803D'},
+    {label:'Submitted',val:analytics.submitted+analytics.graded,note:`${analytics.completion_pct}% ${assignmentTexts[9]}`,icon:'✅',c:'#15803D'},
     {label:'Overdue',val:analytics.overdue,note:'Need attention',icon:'🚨',c:'#DC2626'},
     {label:'Graded',val:analytics.graded,note:'Marks received',icon:'🎯',c:'#D97706'},
   ];
@@ -220,8 +327,8 @@ export default function AssignmentsPage() {
           {/* Header */}
           <div className="flex flex-wrap justify-between items-start gap-3">
             <div>
-              <h1 className="text-2xl font-black" style={{color:'#F8FAFC'}}>Assignments</h1>
-              <p className="text-sm mt-0.5" style={{color:'#94A3B8'}}>Track, submit, and monitor all assignments.</p>
+              <h1 className="text-2xl font-black" style={{color:'#F8FAFC'}}>{assignmentTexts[0]}</h1>
+              <p className="text-sm mt-0.5" style={{color:'#94A3B8'}}>{assignmentTexts[1]}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {false && aiStatus !== 'disabled' && (
@@ -230,11 +337,11 @@ export default function AssignmentsPage() {
                   className="text-white text-sm font-bold px-4 py-2.5 rounded-xl shadow-sm hover:opacity-90 transition-opacity flex items-center gap-2"
                   style={{background:'#7C3AED'}}
                 >
-                  ✨ AI Insights
+                  ✨ {assignmentTexts[2]}
                 </button>
               )}
               <button onClick={()=>openModal()} className="text-white text-sm font-bold px-4 py-2.5 rounded-xl shadow-sm hover:opacity-90 transition-opacity flex items-center gap-2" style={{background:'#EA580C'}}>
-                + New Submission
+                + {assignmentTexts[3]}
               </button>
             </div>
           </div>
@@ -249,10 +356,10 @@ export default function AssignmentsPage() {
                   <div key={c.label} className="bg-slate-800 rounded-xl border p-4" style={{borderColor:'rgba(255,255,255,0.1)'}}>
                     <div className="flex items-center gap-2 mb-2">
                       <div className="w-8 h-8 rounded-lg flex items-center justify-center text-base" style={{background:c.c+'18'}}>{c.icon}</div>
-                      <span className="text-xs font-semibold" style={{color:'#94A3B8'}}>{c.label}</span>
+                      <span className="text-xs font-semibold" style={{color:'#94A3B8'}}>{assignmentTexts[({Total:4,Ongoing:6,Submitted:8,Overdue:10,Graded:12}[c.label] ?? 4)]}</span>
                     </div>
                     <p className="text-2xl font-black" style={{color:'#F8FAFC'}}>{c.val}</p>
-                    <p className="text-[11px] mt-0.5" style={{color:'#64748B'}}>{c.note}</p>
+                    <p className="text-[11px] mt-0.5" style={{color:'#64748B'}}>{assignmentTexts[({ 'All assignments':5,'Due within 7 days':7,'Need attention':11,'Marks received':13}[c.note] ?? 5)]}</p>
                   </div>
                 ))}
               </div>
@@ -262,21 +369,21 @@ export default function AssignmentsPage() {
                 <select value={subj} onChange={e=>setSubj(e.target.value)}
                   className="text-sm font-medium rounded-lg px-3 py-2 border outline-none cursor-pointer"
                   style={{color:'#F8FAFC',borderColor:'rgba(255,255,255,0.1)',background:'#334155'}}>
-                  {subjects.map(s=><option key={s} value={s} style={{background:'#334155',color:'#F8FAFC'}}>{s==='All'?'All Subjects':s}</option>)}
+                   {subjects.map((s, index)=><option key={s} value={s} style={{background:'#334155',color:'#F8FAFC'}}>{s==='All'?assignmentTexts[14]:translatedSubjects[index]}</option>)}
                 </select>
                 <select value={statusF} onChange={e=>setStatusF(e.target.value)}
                   className="text-sm font-medium rounded-lg px-3 py-2 border outline-none cursor-pointer"
                   style={{color:'#F8FAFC',borderColor:'rgba(255,255,255,0.1)',background:'#334155'}}>
-                  {['All','Upcoming','Ongoing','Submitted','Graded','Overdue'].map(s=><option key={s} value={s} style={{background:'#334155',color:'#F8FAFC'}}>{s==='All'?'All Status':s}</option>)}
+                   {['All','Upcoming','Ongoing','Submitted','Graded','Overdue'].map((s,index)=><option key={s} value={s} style={{background:'#334155',color:'#F8FAFC'}}>{translatedStatusOptions[index]}</option>)}
                 </select>
                 <div className="flex-1 relative min-w-[140px]">
                   <span className="absolute left-3 top-2.5 text-base">🔍</span>
-                  <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search by title, subject, chapter..."
+                  <input value={search} onChange={e=>setSearch(e.target.value)} placeholder={assignmentTexts[16]}
                     className="w-full pl-9 pr-3 py-2 text-sm border rounded-lg outline-none placeholder:text-slate-400"
                     style={{color:'#F8FAFC',borderColor:'rgba(255,255,255,0.1)',background:'#334155'}}/>
                 </div>
                 {(search||subj!=='All'||statusF!=='All')&&(
-                  <button onClick={()=>{setSearch('');setSubj('All');setStatusF('All');}} className="text-xs font-semibold" style={{color:'#EA580C'}}>Clear ×</button>
+                  <button onClick={()=>{setSearch('');setSubj('All');setStatusF('All');}} className="text-xs font-semibold" style={{color:'#EA580C'}}>{assignmentTexts[17]} ×</button>
                 )}
               </div>
 
@@ -285,7 +392,7 @@ export default function AssignmentsPage() {
                 {TABS.map(t=>(
                   <button key={t} onClick={()=>setTab(t)} className="px-4 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px transition-colors flex items-center gap-1.5"
                     style={{borderColor:tab===t?'#EA580C':'transparent',color:tab===t?'#EA580C':'#94A3B8'}}>
-                    {t}
+                    {translatedTabs[TABS.indexOf(t)]}
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full" style={{background:tab===t?'rgba(234,88,12,0.15)':'rgba(255,255,255,0.08)',color:tab===t?'#EA580C':'#64748B'}}>
                       {counts[t]}
                     </span>
@@ -299,8 +406,8 @@ export default function AssignmentsPage() {
                   <table className="w-full text-sm">
                     <thead style={{background:'#1e293b',borderBottom:'1px solid rgba(255,255,255,0.1)'}}>
                       <tr>
-                        {['Assignment','Subject','Due Date','Submitted On','Marks','Status','Action'].map(h=>(
-                          <th key={h} className="text-left px-4 py-3 text-xs font-bold uppercase tracking-wider" style={{color:'#94A3B8'}}>{h}</th>
+                        {tableHeadingTexts.map((h,index)=>(
+                          <th key={h} className="text-left px-4 py-3 text-xs font-bold uppercase tracking-wider" style={{color:'#94A3B8'}}>{translatedTableHeadings[index]}</th>
                         ))}
                       </tr>
                     </thead>
@@ -308,8 +415,8 @@ export default function AssignmentsPage() {
                       {rows.length===0?(
                         <tr><td colSpan={7} className="text-center py-14">
                           <div className="text-3xl mb-2">📭</div>
-                          <p className="font-semibold" style={{color:'#CBD5E1'}}>No assignments found</p>
-                          <p className="text-xs mt-1" style={{color:'#64748B'}}>Try adjusting your filters</p>
+                          <p className="font-semibold" style={{color:'#CBD5E1'}}>{assignmentTexts[24]}</p>
+                          <p className="text-xs mt-1" style={{color:'#64748B'}}>{assignmentTexts[25]}</p>
                         </td></tr>
                       ):rows.map((a,i)=>{
                         const dt=daysTag(a.due_date,a.status);
@@ -319,21 +426,21 @@ export default function AssignmentsPage() {
                             onMouseEnter={e=>(e.currentTarget.style.background='rgba(234,88,12,0.1)')}
                             onMouseLeave={e=>(e.currentTarget.style.background='')}>
                             <td className="px-4 py-3">
-                              <p className="font-bold hover:text-orange-600 transition-colors" style={{color:'#F8FAFC'}}>{dispRowTitles[i] ?? a.assignment_title}</p>
-                              <p className="text-xs mt-0.5" style={{color:'#64748B'}}>{dispRowChapters[i] ?? a.chapter_name}</p>
+                              <p className="font-bold hover:text-orange-600 transition-colors" style={{color:'#F8FAFC'}}>{dispRowTitles[i] ?? cleanDisplayText(a.assignment_title)}</p>
+                              <p className="text-xs mt-0.5" style={{color:'#64748B'}}>{dispRowChapters[i] ?? cleanDisplayText(a.chapter_name ?? '')}</p>
                             </td>
-                            <td className="px-4 py-3 font-medium whitespace-nowrap" style={{color:'#CBD5E1'}}>{dispRowSubjects[i] ?? a.subject}</td>
+                            <td className="px-4 py-3 font-medium whitespace-nowrap" style={{color:'#CBD5E1'}}>{dispRowSubjects[i] ?? cleanDisplayText(a.subject)}</td>
                             <td className="px-4 py-3">
                               <p className="whitespace-nowrap" style={{color:'#CBD5E1'}}>{fmt(a.due_date)}</p>
-                              {dt&&<p className="text-[11px] font-semibold mt-0.5" style={{color:dt.c}}>{dt.t}</p>}
+                              {dt&&<p className="text-[11px] font-semibold mt-0.5" style={{color:dt.c}}>{translatedDueTags[i] ?? dt.t}</p>}
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap" style={{color:'#94A3B8'}}>{a.submitted_at?fmt(a.submitted_at):'–'}</td>
                             <td className="px-4 py-3 font-bold whitespace-nowrap" style={{color:'#F8FAFC'}}>
                               {a.marks_obtained!=null?<>{a.marks_obtained}<span style={{color:'#64748B',fontWeight:400}}> /{a.total_marks||'–'}</span></>:'–'}
                             </td>
-                            <td className="px-4 py-3"><Badge status={a.status}/></td>
+                            <td className="px-4 py-3"><Badge status={a.status} label={translatedTabs[TABS.indexOf(a.status as Tab)] ?? a.status}/></td>
                             <td className="px-4 py-3" onClick={e=>e.stopPropagation()}>
-                              <button onClick={()=>setDrawer(a)} className="text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors hover:border-orange-400 hover:text-orange-600" style={{color:'#E2E8F0',borderColor:'rgba(255,255,255,0.1)'}}>View</button>
+                              <button onClick={()=>setDrawer(a)} className="text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors hover:border-orange-400 hover:text-orange-600" style={{color:'#E2E8F0',borderColor:'rgba(255,255,255,0.1)'}}>{assignmentTexts[26]}</button>
                             </td>
                           </tr>
                         );
@@ -342,7 +449,7 @@ export default function AssignmentsPage() {
                   </table>
                 </div>
                 <div className="px-4 py-2.5 border-t text-xs" style={{borderColor:'rgba(255,255,255,0.05)',color:'#64748B'}}>
-                  Showing {rows.length} of {analytics.total} assignments
+                  {assignmentTexts[27]} {rows.length} {assignmentTexts[28]} {analytics.total} {assignmentTexts[29]}
                 </div>
               </div>
             </>
@@ -387,7 +494,7 @@ export default function AssignmentsPage() {
 
                 {/* SECTION 1 — Description */}
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{color:'#64748B'}}>Description</p>
+                  <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{color:'#64748B'}}>{assignmentTexts[30]}</p>
                   <div className="rounded-xl p-4" style={{background:'rgba(255,255,255,0.05)',border:'1px solid rgba(255,255,255,0.1)'}}>
                     {drawer.assignment_text ? (
                       <p className="text-sm leading-relaxed" style={{color:'#E2E8F0'}}>
@@ -395,13 +502,13 @@ export default function AssignmentsPage() {
                       </p>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        <p className="text-sm italic" style={{color:'#64748B'}}>No text description provided.</p>
+                        <p className="text-sm italic" style={{color:'#64748B'}}>{assignmentTexts[31]}</p>
                         <button
                           onClick={() => openAttachment(drawer.assignment_id)}
                           disabled={attachmentLoading}
                           className="self-start flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-semibold border transition-colors hover:border-orange-400 hover:text-orange-400 disabled:opacity-50 disabled:cursor-not-allowed"
                           style={{color:'#CBD5E1',borderColor:'rgba(255,255,255,0.2)',background:'rgba(255,255,255,0.05)'}}>
-                          📎 {attachmentLoading ? 'Loading…' : 'View Description PDF'}
+                          📎 {attachmentLoading ? assignmentTexts[32] : assignmentTexts[33]}
                         </button>
                       </div>
                     )}
@@ -410,15 +517,15 @@ export default function AssignmentsPage() {
 
                 {/* SECTION 2 — Info Grid (2 cols × 3 rows) */}
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider mb-2.5" style={{color:'#64748B'}}>Assignment Information</p>
+                  <p className="text-xs font-bold uppercase tracking-wider mb-2.5" style={{color:'#64748B'}}>{assignmentTexts[34]}</p>
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                     {[
-                      {icon:'👤',l:'Teacher',         v:dD[6] || drawer.teacher_name||'–'},
-                      {icon:'📅',l:'Due Date',         v:fmt(drawer.due_date)},
-                      {icon:'📤',l:'Submitted On',     v:drawer.submitted_at?fmt(drawer.submitted_at):'Not submitted'},
-                      {icon:'🎯',l:'Marks Obtained',   v:drawer.marks_obtained!=null?`${drawer.marks_obtained}`:'–'},
-                      {icon:'📊',l:'Total Marks',      v:drawer.total_marks!=null?`${drawer.total_marks}`:'–'},
-                      {icon:'📋',l:'Chapter',          v:dD[1] || drawer.chapter_name||'–'},
+                      {icon:'👤',l:assignmentTexts[35],         v:dD[6] || drawer.teacher_name||'–'},
+                      {icon:'📅',l:assignmentTexts[36],         v:fmt(drawer.due_date)},
+                      {icon:'📤',l:assignmentTexts[37],     v:drawer.submitted_at?fmt(drawer.submitted_at):assignmentTexts[38]},
+                      {icon:'🎯',l:assignmentTexts[39],   v:drawer.marks_obtained!=null?`${drawer.marks_obtained}`:'–'},
+                      {icon:'📊',l:assignmentTexts[40],      v:drawer.total_marks!=null?`${drawer.total_marks}`:'–'},
+                      {icon:'📋',l:assignmentTexts[41],          v:dD[1] || drawer.chapter_name||'–'},
                     ].map(({icon,l,v})=>(
                       <div key={l} className="rounded-xl p-3.5" style={{background:'rgba(255,255,255,0.05)',border:'1px solid #E5E7EB'}}>
                         <p className="text-[10px] font-bold uppercase tracking-wider mb-1 flex items-center gap-1" style={{color:'#64748B'}}><span>{icon}</span>{l}</p>
@@ -448,36 +555,36 @@ export default function AssignmentsPage() {
 
                 {/* SECTION 4 — Teacher Remarks */}
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{color:'#64748B'}}>Teacher Remarks</p>
+                  <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{color:'#64748B'}}>{assignmentTexts[49]}</p>
                   {drawer.teacher_remarks?(
                     <div className="rounded-xl p-4" style={{background:'#EFF6FF',border:'1px solid #BFDBFE'}}>
                       <p className="text-[10px] font-bold uppercase mb-1.5 flex items-center gap-1.5" style={{color:'#1D4ED8'}}>
-                        <span>💬</span>Feedback from {dD[6] || drawer.teacher_name||'Teacher'}
+                        <span>💬</span>{assignmentTexts[50]} {dD[6] || drawer.teacher_name||assignmentTexts[35]}
                       </p>
                       <p className="text-sm leading-relaxed" style={{color:'#1E40AF'}}>"{dD[4] || drawer.teacher_remarks}"</p>
                     </div>
                   ):(
-                    <p className="text-sm italic py-1" style={{color:'#64748B'}}>No remarks added yet.</p>
+                    <p className="text-sm italic py-1" style={{color:'#64748B'}}>{assignmentTexts[52]}</p>
                   )}
                 </div>
 
                 {/* SECTION 5 — Student Submission */}
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{color:'#64748B'}}>Student Submission</p>
+                  <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{color:'#64748B'}}>{assignmentTexts[52]}</p>
                   {drawer.submission_text?(
                     <div className="space-y-2.5">
                       <div className="rounded-xl p-4" style={{background:'#F0FDF4',border:'1px solid #BBF7D0'}}>
-                        <p className="text-[10px] font-bold uppercase mb-2 flex items-center gap-1.5" style={{color:'#15803D'}}><span>📝</span>Submitted Answer</p>
+                        <p className="text-[10px] font-bold uppercase mb-2 flex items-center gap-1.5" style={{color:'#15803D'}}><span>📝</span>{assignmentTexts[53]}</p>
                         <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{color:'#166534'}}>{dD[5] || drawer.submission_text}</p>
                         {drawer.submitted_at&&(
-                          <p className="text-[11px] mt-2 pt-2 border-t" style={{color:'#86EFAC',borderColor:'#BBF7D0'}}>Submitted on {fmt(drawer.submitted_at)}</p>
+                          <p className="text-[11px] mt-2 pt-2 border-t" style={{color:'#86EFAC',borderColor:'#BBF7D0'}}>{assignmentTexts[54]} {fmt(drawer.submitted_at)}</p>
                         )}
                       </div>
                       {drawer.file_path&&(
                         <div className="rounded-xl p-3 flex items-center gap-3" style={{background:'rgba(255,255,255,0.05)',border:'1px solid #E5E7EB'}}>
                           <div className="w-9 h-9 rounded-lg flex items-center justify-center text-lg shrink-0" style={{background:'rgba(255,255,255,0.08)'}}>📎</div>
                           <div className="min-w-0 flex-1">
-                            <p className="text-xs font-bold" style={{color:'#E2E8F0'}}>Attachment</p>
+                            <p className="text-xs font-bold" style={{color:'#E2E8F0'}}>{assignmentTexts[55]}</p>
                             <p className="text-xs truncate" style={{color:'#94A3B8'}}>{drawer.file_path}</p>
                           </div>
                         </div>
@@ -486,8 +593,8 @@ export default function AssignmentsPage() {
                   ):(
                     <div className="rounded-xl p-5 text-center" style={{background:'rgba(255,255,255,0.05)',border:'1px dashed #E5E7EB'}}>
                       <p className="text-2xl mb-1">📭</p>
-                      <p className="text-sm font-semibold" style={{color:'#94A3B8'}}>No submission uploaded yet.</p>
-                      <p className="text-xs mt-0.5" style={{color:'#64748B'}}>Click the button below to submit.</p>
+                      <p className="text-sm font-semibold" style={{color:'#94A3B8'}}>{assignmentTexts[56]}</p>
+                      <p className="text-xs mt-0.5" style={{color:'#64748B'}}>{assignmentTexts[57]}</p>
                     </div>
                   )}
                 </div>
@@ -500,14 +607,14 @@ export default function AssignmentsPage() {
               {['Upcoming','Ongoing','Overdue'].includes(drawer.status)?(
                 <button onClick={()=>{setTarget(drawer);openModal(drawer);setDrawer(null);}}
                   className="flex-1 py-2.5 rounded-xl font-bold text-sm text-white hover:opacity-90 transition-opacity"
-                  style={{background:'#EA580C'}}>Submit Assignment</button>
+                  style={{background:'#EA580C'}}>{assignmentTexts[58]}</button>
               ):drawer.status==='Submitted'?(
                 <button onClick={()=>{setTarget(drawer);openModal(drawer);setDrawer(null);}}
                   className="flex-1 py-2.5 rounded-xl font-bold text-sm border hover:border-orange-400 hover:text-orange-600 transition-colors"
-                  style={{color:'#CBD5E1',borderColor:'rgba(255,255,255,0.1)',background:'rgba(255,255,255,0.05)'}}>Update Submission</button>
+                  style={{color:'#CBD5E1',borderColor:'rgba(255,255,255,0.1)',background:'rgba(255,255,255,0.05)'}}>{assignmentTexts[59]}</button>
               ):drawer.status==='Graded'?(
                 <div className="flex-1 rounded-xl py-2.5 text-center" style={{background:'#F0FDF4',border:'1px solid #BBF7D0'}}>
-                  <p className="text-sm font-bold" style={{color:'#15803D'}}>✅ Graded — {drawer.marks_obtained} marks received</p>
+                  <p className="text-sm font-bold" style={{color:'#15803D'}}>✅ Graded — {drawer.marks_obtained} {assignmentTexts[60]}</p>
                 </div>
               ):null}
               <button
@@ -525,11 +632,11 @@ export default function AssignmentsPage() {
                 }}
                 className="px-4 py-2.5 rounded-xl font-semibold text-sm border transition-colors hover:border-blue-400 hover:text-blue-600 flex items-center gap-1.5"
                 style={{color:'#1D4ED8',borderColor:'#BFDBFE',background:'#EFF6FF'}}>
-                💬 Ask Teacher
+                💬 {assignmentTexts[61]}
               </button>
               <button onClick={()=>setDrawer(null)}
                 className="px-5 py-2.5 rounded-xl font-semibold text-sm border transition-colors hover:bg-white/10"
-                style={{color:'#94A3B8',borderColor:'rgba(255,255,255,0.1)'}}>Close</button>
+                style={{color:'#94A3B8',borderColor:'rgba(255,255,255,0.1)'}}>{assignmentTexts[62]}</button>
             </div>
           </div>
         </div>
@@ -543,21 +650,21 @@ export default function AssignmentsPage() {
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm z-[100]"/>
           <div className="relative bg-slate-800 border border-white/10 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden z-[110]">
             <div className="p-5 border-b flex justify-between items-center" style={{borderColor:'rgba(255,255,255,0.1)',background:'rgba(255,255,255,0.05)'}}>
-              <h3 className="font-black text-lg" style={{color:'#F8FAFC'}}>Submit Assignment</h3>
+              <h3 className="font-black text-lg" style={{color:'#F8FAFC'}}>{assignmentTexts[58]}</h3>
               <button onClick={()=>{setModal(false);setText('');}} className="text-2xl leading-none hover:opacity-60" style={{color:'#64748B'}}>×</button>
             </div>
             <div className="p-5 space-y-4">
               {/* Assignment selector */}
               {!target?(
                 <div>
-                  <label className="block text-xs font-bold mb-1.5 uppercase tracking-wide" style={{color:'#E2E8F0'}}>Select Assignment</label>
+                  <label className="block text-xs font-bold mb-1.5 uppercase tracking-wide" style={{color:'#E2E8F0'}}>{assignmentTexts[63]}</label>
                   <select onChange={e=>{const f=assignments.find(a=>a.assignment_id===Number(e.target.value));setTarget(f||null);}}
                     className="w-full border rounded-xl px-3 py-2.5 text-sm font-medium outline-none"
                     style={{color:'#F8FAFC',borderColor:'rgba(255,255,255,0.1)',background:'#1e293b'}}>
-                    <option value="" style={{background:'#1e293b',color:'#94A3B8'}}>— Choose an assignment —</option>
+                    <option value="" style={{background:'#1e293b',color:'#94A3B8'}}>— {assignmentTexts[64]} —</option>
                     {assignments.filter(a=>['Upcoming','Ongoing','Overdue'].includes(a.status)).map(a=>(
                       <option key={a.assignment_id} value={a.assignment_id} style={{background:'#1e293b',color:'#F8FAFC'}}>
-                        {a.assignment_title} · {a.subject} · Due {fmt(a.due_date)}
+                        {a.assignment_title} · {a.subject} · {assignmentTexts[65]} {fmt(a.due_date)}
                       </option>
                     ))}
                   </select>
@@ -566,22 +673,22 @@ export default function AssignmentsPage() {
                 <div className="rounded-xl p-4" style={{background:'rgba(234,88,12,0.1)',border:'1px solid rgba(234,88,12,0.25)'}}>
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="text-[10px] font-bold uppercase tracking-wider" style={{color:'#EA580C'}}>Submitting for</p>
+                      <p className="text-[10px] font-bold uppercase tracking-wider" style={{color:'#EA580C'}}>{assignmentTexts[66]}</p>
                       <p className="font-bold mt-0.5" style={{color:'#F8FAFC'}}>{dT[0] ?? target.assignment_title}</p>
-                      <p className="text-xs mt-0.5" style={{color:'#94A3B8'}}>{dT[1] ?? target.subject} · Due {fmt(target.due_date)}</p>
-                      {target.teacher_name&&<p className="text-xs mt-0.5" style={{color:'#94A3B8'}}>Teacher: {dT[2] ?? target.teacher_name}</p>}
+                      <p className="text-xs mt-0.5" style={{color:'#94A3B8'}}>{dT[1] ?? target.subject} · {assignmentTexts[65]} {fmt(target.due_date)}</p>
+                      {target.teacher_name&&<p className="text-xs mt-0.5" style={{color:'#94A3B8'}}>{assignmentTexts[35]}: {dT[2] ?? target.teacher_name}</p>}
                     </div>
-                    <button onClick={()=>setTarget(null)} className="text-xs font-bold" style={{color:'#EA580C'}}>Change</button>
+                    <button onClick={()=>setTarget(null)} className="text-xs font-bold" style={{color:'#EA580C'}}>{assignmentTexts[67]}</button>
                   </div>
                 </div>
               )}
 
               <div>
                 <label className="block text-xs font-bold mb-1.5 uppercase tracking-wide" style={{color:'#E2E8F0'}}>
-                  Submission Text <span style={{color:'#DC2626'}}>*</span>
+                  {assignmentTexts[68]} <span style={{color:'#DC2626'}}>*</span>
                 </label>
                 <textarea rows={5} value={text} onChange={e=>setText(e.target.value)}
-                  placeholder="Write your answer or describe your submission..."
+                  placeholder={assignmentTexts[69]}
                   className="w-full border rounded-xl px-4 py-3 text-sm outline-none resize-none bg-slate-700 placeholder:text-slate-500"
                   style={{color:'#F8FAFC',borderColor:'rgba(255,255,255,0.1)',lineHeight:'1.6'}}
                   onFocus={e=>e.target.style.borderColor='#EA580C'}
@@ -589,9 +696,9 @@ export default function AssignmentsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1.5 uppercase tracking-wide" style={{color:'#E2E8F0'}}>Google Drive Link <span style={{color:'#94A3B8',fontWeight:400,textTransform:'none',letterSpacing:0}}>(optional)</span></label>
+                <label className="block text-xs font-bold mb-1.5 uppercase tracking-wide" style={{color:'#E2E8F0'}}>{assignmentTexts[70]} <span style={{color:'#94A3B8',fontWeight:400,textTransform:'none',letterSpacing:0}}>({assignmentTexts[71]})</span></label>
                 <div className="border-2 border-dashed rounded-xl p-4" style={{borderColor:'rgba(255,255,255,0.1)'}}>
-                  <p className="text-xs mb-2" style={{color:'#64748B'}}>📎 Paste a Google Drive or Google Docs link</p>
+                  <p className="text-xs mb-2" style={{color:'#64748B'}}>📎 {assignmentTexts[72]}</p>
                   <input
                     type="text"
                     value={driveLink}

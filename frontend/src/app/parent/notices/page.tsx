@@ -18,6 +18,17 @@ type NoticeData = {
   is_read?: boolean;
 };
 
+// Clean test prefixes and database-style underscores for display only.
+// Original notice data and IDs remain unchanged for application logic.
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/TEST_/gi, '')
+    .replace(/_/g, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
 function getReadNoticeIds(studentId: number): Set<number> {
@@ -39,11 +50,17 @@ function NoticeModal({
   notice,
   displayTitle,
   displayText,
+  displayPostedBy,
+  displayClass,
+  labels,
   onClose,
 }: {
   notice: NoticeData;
   displayTitle: string;
   displayText: string;
+  displayPostedBy: string;
+  displayClass: string;
+  labels: string[];
   onClose: () => void;
 }) {
   return (
@@ -66,14 +83,14 @@ function NoticeModal({
                 {displayTitle}
               </h3>
               <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-400">
-                <span>Posted by <span className="text-slate-300 font-medium">{notice.posted_by_name}</span></span>
+                <span>{labels[0]} <span className="text-slate-300 font-medium">{displayPostedBy}</span></span>
                 <span className="text-slate-600">&bull;</span>
                 <span>{notice.notice_date}</span>
                 {notice.applicable_class && (
                   <>
                     <span className="text-slate-600">&bull;</span>
                     <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[11px] font-medium text-slate-300">
-                      {notice.applicable_class}
+                      {displayClass}
                     </span>
                   </>
                 )}
@@ -113,15 +130,15 @@ function NoticeModal({
               <line x1="12" y1="8" x2="12.01" y2="8" />
             </svg>
             <span className="leading-relaxed">
-              For further details or queries, please contact the{' '}
-              <span className="text-white font-semibold tracking-wide">SCHOOL ADMINISTRATOR</span>.
+              {labels[1]}{' '}
+              <span className="text-white font-semibold tracking-wide">{labels[3]}</span>.
             </span>
           </div>
           <button
             onClick={onClose}
             className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-semibold text-xs transition-all shrink-0 self-end sm:self-auto cursor-pointer"
           >
-            Close
+            {labels[2]}
           </button>
         </div>
       </div>
@@ -136,7 +153,30 @@ export default function NoticesHistory() {
   const [notices,     setNotices]     = useState<NoticeData[]>([]);
   const [isLoading,   setIsLoading]   = useState(true);
   const [readIds,     setReadIds]     = useState<Set<number>>(new Set());
-  const [modalNotice, setModalNotice] = useState<{ notice: NoticeData; displayTitle: string; displayText: string } | null>(null);
+  const [modalNotice, setModalNotice] = useState<{
+    notice: NoticeData;
+    displayTitle: string;
+    displayText: string;
+    displayPostedBy: string;
+    displayClass: string;
+  } | null>(null);
+
+  const { displayed: pageTexts } = useTranslation(
+    [
+      'Notices History',
+      'All important notices and announcements.',
+      'Translating…',
+      'No notices found.',
+      'There are no announcements for this class right now.',
+      'New',
+      'Posted by:',
+      'Showing latest notices on top',
+      'For further details or queries, please contact the',
+      'Close',
+      'SCHOOL ADMINISTRATOR',
+    ],
+    language
+  );
 
   const { speaking, speak, fallbackLang } = useTTS();
 
@@ -169,8 +209,13 @@ export default function NoticesHistory() {
   const titleTexts = useMemo(() => filtered.map(n => n.notice_title), [idKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const bodyTexts  = useMemo(() => filtered.map(n => n.notice_text),  [idKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { displayed: displayedTitles, translating: translatingTitles } = useTranslation(titleTexts, language);
-  const { displayed: displayedTexts,  translating: translatingBody   } = useTranslation(bodyTexts,  language);
+  const postedByTexts = useMemo(() => filtered.map(n => cleanDisplayText(n.posted_by_name)), [idKey]);
+  const applicableClassTexts = useMemo(() => filtered.map(n => cleanDisplayText(n.applicable_class)), [idKey]);
+
+  const { displayed: displayedTitles, translating: translatingTitles } = useTranslation(titleTexts.map(cleanDisplayText), language);
+  const { displayed: displayedTexts, translating: translatingBody } = useTranslation(bodyTexts.map(cleanDisplayText), language);
+  const { displayed: displayedPostedBy } = useTranslation(postedByTexts, language);
+  const { displayed: displayedClasses } = useTranslation(applicableClassTexts, language);
 
   const translating = translatingTitles || translatingBody;
 
@@ -189,7 +234,13 @@ export default function NoticesHistory() {
     const notice = notices[idx];
     const displayTitle = displayedTitles[idx] ?? notice.notice_title;
     const displayText  = displayedTexts[idx]  ?? notice.notice_text;
-    setModalNotice({ notice, displayTitle, displayText });
+    setModalNotice({
+      notice,
+      displayTitle: cleanDisplayText(displayTitle),
+      displayText: cleanDisplayText(displayText),
+      displayPostedBy: displayedPostedBy[idx] ?? cleanDisplayText(notice.posted_by_name),
+      displayClass: displayedClasses[idx] ?? cleanDisplayText(notice.applicable_class),
+    });
     // Inline mark-as-read (same logic as markNoticeRead) so the bell updates too
     setReadIds(prev => {
       if (prev.has(targetId)) return prev;
@@ -200,7 +251,7 @@ export default function NoticesHistory() {
       return next;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notices, displayedTitles, displayedTexts]);
+  }, [notices, displayedTitles, displayedTexts, displayedPostedBy, displayedClasses]);
 
   // Mark a single notice as read — updates local state, persists to localStorage,
   // and fires a custom event so TopBar bell updates immediately in the same tab.
@@ -232,9 +283,9 @@ export default function NoticesHistory() {
             <div>
               <div className="flex items-center gap-3">
                 <span className="text-3xl" style={{ color: '#F97316' }}>📢</span>
-                <h1 className="text-2xl font-black text-white tracking-tight">Notices History</h1>
+                <h1 className="text-2xl font-black text-white tracking-tight">{pageTexts[0]}</h1>
               </div>
-              <p className="text-slate-400 font-medium mt-1 ml-11">All important notices and announcements.</p>
+              <p className="text-slate-400 font-medium mt-1 ml-11">{pageTexts[1]}</p>
             </div>
 
             {translating && (
@@ -252,15 +303,17 @@ export default function NoticesHistory() {
           ) : filtered.length === 0 ? (
             <div className="py-20 text-center bg-white/5 rounded-3xl border border-white/10 border-dashed">
               <p className="text-4xl mb-3">📭</p>
-              <p className="text-white font-bold text-lg">No notices found.</p>
-              <p className="text-slate-400 text-sm mt-1">There are no announcements for this class right now.</p>
+              <p className="text-white font-bold text-lg">{pageTexts[3]}</p>
+              <p className="text-slate-400 text-sm mt-1">{pageTexts[4]}</p>
             </div>
           ) : (
             <div className={`space-y-4 md:space-y-6 pb-10 transition-opacity duration-200 ${translating ? 'opacity-60' : 'opacity-100'}`}>
               {filtered.map((notice, index) => {
                 const isUnread     = !readIds.has(notice.notice_id);
-                const displayTitle = displayedTitles[index] ?? notice.notice_title;
-                const displayText  = displayedTexts[index]  ?? notice.notice_text;
+                const displayTitle = displayedTitles[index] ?? cleanDisplayText(notice.notice_title);
+                const displayText = displayedTexts[index] ?? cleanDisplayText(notice.notice_text);
+                const displayPostedBy = displayedPostedBy[index] ?? cleanDisplayText(notice.posted_by_name);
+                const displayClass = displayedClasses[index] ?? cleanDisplayText(notice.applicable_class);
                 const ttsKey       = `notice_${notice.notice_id ?? index}`;
                 const isFallback   = !!fallbackLang && speaking === ttsKey;
 
@@ -269,7 +322,7 @@ export default function NoticesHistory() {
                     key={notice.notice_id || index}
                     onClick={() => {
                       markNoticeRead(notice.notice_id);
-                      setModalNotice({ notice, displayTitle, displayText });
+                      setModalNotice({ notice, displayTitle, displayText, displayPostedBy, displayClass });
                     }}
                     className={`bg-white/5 rounded-2xl border hover:bg-white/10 transition-all p-5 md:p-6 flex flex-col md:flex-row gap-5 items-start group cursor-pointer ${isUnread ? 'border-orange-500/40' : 'border-white/10'}`}
                   >
@@ -312,7 +365,7 @@ export default function NoticesHistory() {
                       </p>
 
                       <p className="text-xs font-bold text-slate-400 mt-4">
-                        Posted by: <span className="text-slate-300">{notice.posted_by_name}</span>
+                        {pageTexts[6]} <span className="text-slate-300">{displayPostedBy}</span>
                       </p>
                     </div>
                   </div>
@@ -320,7 +373,7 @@ export default function NoticesHistory() {
               })}
 
               <div className="flex items-center justify-center gap-1.5 mt-8 text-xs font-bold text-slate-500">
-                <span>ⓘ</span> Showing latest notices on top
+                <span>ⓘ</span> {pageTexts[7]}
               </div>
             </div>
           )}
@@ -333,6 +386,9 @@ export default function NoticesHistory() {
           notice={modalNotice.notice}
           displayTitle={modalNotice.displayTitle}
           displayText={modalNotice.displayText}
+          displayPostedBy={modalNotice.displayPostedBy}
+          displayClass={modalNotice.displayClass}
+          labels={[pageTexts[6], pageTexts[8], pageTexts[9], pageTexts[10]]}
           onClose={() => setModalNotice(null)}
         />
       )}

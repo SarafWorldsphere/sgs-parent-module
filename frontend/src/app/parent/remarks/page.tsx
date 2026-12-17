@@ -27,6 +27,17 @@ type TeacherOption = {
   role: string;
 };
 
+// Clean test prefixes and database-style underscores for display/translation only.
+// Original names and values remain unchanged for filtering and API navigation.
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/TEST_/gi, '')
+    .replace(/_/g, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
 const normalizeTeacherName = (raw: string): string =>
   raw
     .replace(/^(mr\.|mrs\.|ms\.|miss\.|dr\.|prof\.|shri|smt\.)\s*/i, '')
@@ -69,11 +80,17 @@ function saveReadRemarkIds(studentId: number, ids: Set<number>) {
 function RemarkModal({
   remark,
   displayText,
+  displayTeacher,
+  displaySubject,
+  labels,
   onClose,
   onTalkToTeacher,
 }: {
   remark: RemarkData;
   displayText: string;
+  displayTeacher: string;
+  displaySubject: string;
+  labels: string[];
   onClose: () => void;
   onTalkToTeacher: () => void;
 }) {
@@ -87,8 +104,8 @@ function RemarkModal({
           <div className="flex items-center gap-3">
             <span className="text-xl">💬</span>
             <div>
-              <h3 className="font-bold text-white">{remark.teacher_name}</h3>
-              <p className="text-xs text-slate-400 mt-0.5">{remark.subject} · {remark.date}</p>
+              <h3 className="font-bold text-white">{displayTeacher}</h3>
+              <p className="text-xs text-slate-400 mt-0.5">{displaySubject} · {remark.date}</p>
             </div>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white text-xl font-bold leading-none">×</button>
@@ -102,14 +119,14 @@ function RemarkModal({
             className="flex-1 py-2.5 rounded-xl border font-semibold text-sm text-slate-300 hover:bg-white/10 transition-colors"
             style={{ borderColor: 'rgba(255,255,255,0.15)' }}
           >
-            Close
+            {labels[0]}
           </button>
           <button
             onClick={onTalkToTeacher}
             className="flex-1 py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors"
             style={{ color: '#7E22CE', background: '#F3E8FF', border: '1px solid #E9D5FF' }}
           >
-            💬 Talk to Teacher
+            💬 {labels[1]}
           </button>
         </div>
       </div>
@@ -152,7 +169,28 @@ export default function RemarksHistory() {
     return () => { cancelled = true; };
   }, [studentId]);
   const [readIds,     setReadIds]     = useState<Set<number>>(new Set());
-  const [modalRemark, setModalRemark] = useState<{ remark: RemarkData; displayText: string } | null>(null);
+  const [modalRemark, setModalRemark] = useState<{
+    remark: RemarkData;
+    displayText: string;
+    displayTeacher: string;
+    displaySubject: string;
+  } | null>(null);
+
+  const { displayed: pageTexts } = useTranslation(
+    [
+      'Teacher Remarks History',
+      'View all remarks and feedback shared by teachers.',
+      'Translating…',
+      'All Teachers',
+      'No remarks found.',
+      'Check back later for teacher feedback.',
+      'New',
+      'View full conversation →',
+      '💬 Talk to Teacher',
+      'Close',
+    ],
+    language
+  );
 
   const { speaking, speak, fallbackLang } = useTTS();
 
@@ -304,7 +342,30 @@ export default function RemarksHistory() {
     [filtered.map(r => r.remark_id).join(',')],
   );
 
-  const { displayed: translatedComments, translating } = useTranslation(commentTexts, language);
+  const teacherNameTexts = useMemo(
+    () => filtered.map(r => cleanDisplayText(r.teacher_name)),
+    [filtered.map(r => r.remark_id).join(',')]
+  );
+  const subjectTexts = useMemo(
+    () => filtered.map(r => cleanDisplayText(r.subject)),
+    [filtered.map(r => r.remark_id).join(',')]
+  );
+  const filterTeacherNames = useMemo(
+    () => classTeachers.map(t => cleanDisplayText(t.name)),
+    [classTeachers]
+  );
+
+  const { displayed: translatedComments, translating: translatingComments } = useTranslation(
+    commentTexts.map(cleanDisplayText), language
+  );
+  const { displayed: translatedTeacherNames, translating: translatingTeacherNames } = useTranslation(
+    teacherNameTexts, language
+  );
+  const { displayed: translatedSubjects, translating: translatingSubjects } = useTranslation(
+    subjectTexts, language
+  );
+  const { displayed: translatedFilterTeacherNames } = useTranslation(filterTeacherNames, language);
+  const translating = translatingComments || translatingTeacherNames || translatingSubjects;
 
   const handleTalkToTeacher = (remark: RemarkData) => {
     setModalRemark(null);
@@ -342,10 +403,10 @@ export default function RemarksHistory() {
             <div>
               <div className="flex items-center gap-3">
                 <span className="text-3xl" style={{ color: '#A855F7' }}>💬</span>
-                <h1 className="text-2xl font-black text-white tracking-tight">Teacher Remarks History</h1>
+                <h1 className="text-2xl font-black text-white tracking-tight">{pageTexts[0]}</h1>
               </div>
               <p className="text-slate-400 font-medium mt-1 ml-11">
-                View all remarks and feedback shared by teachers.
+                {pageTexts[1]}
               </p>
             </div>
 
@@ -364,7 +425,7 @@ export default function RemarksHistory() {
                   className="border-none outline-none text-sm font-bold text-white min-w-[120px] cursor-pointer appearance-none"
                   style={{background:'#1e293b',color:'#F8FAFC'}}
                 >
-              <option value="ALL" className="bg-slate-800 text-white">All Teachers</option>
+              <option value="ALL" className="bg-slate-800 text-white">{pageTexts[3]}</option>
               {Array.from(
                 new Map<string, TeacherOption>([
                   ...classTeachers.map(t => [normalizeTeacherName(t.name), t] as const),
@@ -382,7 +443,7 @@ export default function RemarksHistory() {
                 ]).values()
               ).map(t => (
                 <option key={t.teacher_id} value={t.teacher_id} className="bg-slate-800 text-white">
-                  {t.name}
+                  {translatedFilterTeacherNames[classTeachers.findIndex(ct => ct.teacher_id === t.teacher_id)] ?? cleanDisplayText(t.name)}
                 </option>
               ))}
             </select>
@@ -397,8 +458,8 @@ export default function RemarksHistory() {
           ) : filtered.length === 0 ? (
             <div className="py-20 text-center bg-white/5 rounded-3xl border border-white/10 border-dashed">
               <p className="text-4xl mb-3">📭</p>
-              <p className="text-white font-bold text-lg">No remarks found.</p>
-              <p className="text-slate-400 text-sm mt-1">Check back later for teacher feedback.</p>
+              <p className="text-white font-bold text-lg">{pageTexts[4]}</p>
+              <p className="text-slate-400 text-sm mt-1">{pageTexts[5]}</p>
             </div>
           ) : (
             <div className="relative pb-10">
@@ -409,7 +470,9 @@ export default function RemarksHistory() {
                   const colorConfig = COLORS[index % COLORS.length];
                   const initials    = getInitials(remark.teacher_name || 'TR');
                   const isUnread    = !readIds.has(remark.remark_id);
-                  const displayText = translatedComments[index] ?? remark.comment;
+                  const displayText = translatedComments[index] ?? cleanDisplayText(remark.comment);
+                  const displayTeacher = translatedTeacherNames[index] ?? cleanDisplayText(remark.teacher_name);
+                  const displaySubject = translatedSubjects[index] ?? cleanDisplayText(remark.subject);
                   const ttsKey      = `remark_${remark.remark_id ?? index}`;
                   const isFallback  = !!fallbackLang && speaking === ttsKey;
 
@@ -425,7 +488,12 @@ export default function RemarksHistory() {
 
                       {/* Content card — click to open modal */}
                       <div
-                        onClick={() => setModalRemark({ remark, displayText })}
+                        onClick={() => setModalRemark({
+                          remark,
+                          displayText,
+                          displayTeacher: translatedTeacherNames[index] ?? cleanDisplayText(remark.teacher_name),
+                          displaySubject: translatedSubjects[index] ?? cleanDisplayText(remark.subject),
+                        })}
                         className={`flex-1 bg-white/5 rounded-2xl border hover:bg-white/10 transition-all p-4 sm:p-5 cursor-pointer ${isUnread ? 'border-purple-500/40' : 'border-white/10'}`}
                       >
                         <div className="flex items-start justify-between gap-3 mb-3">
@@ -438,11 +506,11 @@ export default function RemarksHistory() {
                             </div>
                             <div>
                               <h3 className="font-black text-white text-sm sm:text-base leading-tight">
-                                {remark.teacher_name}
+                                {displayTeacher}
                               </h3>
                               <div className="flex flex-wrap items-center gap-2 mt-1">
                                 <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-slate-400 bg-white/10 px-2 py-0.5 rounded border border-white/10">
-                                  {remark.subject}
+                                  {displaySubject}
                                 </span>
                                 <span className="text-[10px] sm:text-xs font-bold text-slate-400">
                                   {remark.date}
@@ -478,14 +546,14 @@ export default function RemarksHistory() {
                               href={`/parent/communication?conv=${remark.ticket_id}`}
                               className="text-[11px] font-bold text-purple-600 hover:underline"
                             >
-                              View full conversation →
+                              {pageTexts[7]}
                             </a>
                           ) : (
                             <button
                               onClick={() => handleTalkToTeacher(remark)}
                               className="text-[11px] font-bold text-purple-600 hover:underline"
                             >
-                              💬 Talk to Teacher
+                              💬 {pageTexts[8]}
                             </button>
                           )}
                         </div>
@@ -495,9 +563,6 @@ export default function RemarksHistory() {
                 })}
               </div>
 
-              <div className="flex items-center justify-center gap-1.5 mt-8 text-xs font-bold text-slate-500">
-                <span>ⓘ</span> Showing latest remarks on top
-              </div>
             </div>
           )}
         </div>
@@ -508,6 +573,9 @@ export default function RemarksHistory() {
         <RemarkModal
           remark={modalRemark.remark}
           displayText={modalRemark.displayText}
+          displayTeacher={modalRemark.displayTeacher}
+          displaySubject={modalRemark.displaySubject}
+          labels={pageTexts.slice(9, 10).concat(pageTexts[8])}
           onClose={() => setModalRemark(null)}
           onTalkToTeacher={() => handleTalkToTeacher(modalRemark.remark)}
         />

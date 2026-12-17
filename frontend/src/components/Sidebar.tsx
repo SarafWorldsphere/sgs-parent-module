@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { XMarkIcon, ArrowRightOnRectangleIcon } from '@heroicons/react/24/outline';
 import { clearAICache } from '@/lib/aiService';
+import { useTranslation } from '@/lib/multilingual';
 import { fetchConversations, fetchNotifications, PARENT_NAME_KEY } from '@/lib/api';
 import { readNotificationIds, NOTIFICATION_READ_EVENT } from '@/lib/notificationReadState';
 import { useDashboard } from '@/lib/DashboardContext';
@@ -58,12 +59,33 @@ function Toast({ message }: { message: string }) {
 
 export default function Sidebar() {
   const pathname = usePathname();
-  const { studentId: ctxStudentId, parentId: ctxParentId } = useDashboard();
+  const {
+  studentId: ctxStudentId,
+  parentId: ctxParentId,
+  language,
+} = useDashboard();
+
+const { displayed: sidebarTexts } = useTranslation(
+  [
+    'Parent Dashboard',
+    'Dashboard',
+    'Student Timetable',
+    'Assessments',
+    'Assignments',
+    'Teacher Remarks',
+    'Notices',
+    'Communication Center',
+    'Logout',
+    'Stay connected with your child’s learning journey.',
+  ],
+  language
+);
   const [isOpen, setIsOpen] = useState(false);
   const [showLogoutDlg, setShowLogoutDlg] = useState(false);
   const [showToast, setShowToast] = useState(false);
   const [unreadCommCount, setUnreadCommCount] = useState(0);
   const [hasUnreadRemarks, setHasUnreadRemarks] = useState(false);
+
 
   const effectiveStudentId =
     ctxStudentId ||
@@ -145,14 +167,14 @@ export default function Sidebar() {
   };
 
   const menuItems = [
-    { name: 'Dashboard',            icon: '🏠', path: '/parent/dashboard' },
-    { name: 'Student Timetable', icon: '📅', path: '/parent/timetable' },
-    { name: 'Assessments',          icon: '📝', path: '/parent/assessments' },
-    { name: 'Assignments',          icon: '📄', path: '/parent/assignments' },
-    { name: 'Teacher Remarks',      icon: '💬', path: '/parent/remarks' },
-    { name: 'Notices',              icon: '🔔', path: '/parent/notices' },
-    { name: 'Communication Center', icon: '🏫', path: '/parent/communication' },
-  ];
+  { name: sidebarTexts[1], icon: '🏠', path: '/parent/dashboard' },
+  { name: sidebarTexts[2], icon: '📅', path: '/parent/timetable' },
+  { name: sidebarTexts[3], icon: '📝', path: '/parent/assessments' },
+  { name: sidebarTexts[4], icon: '📄', path: '/parent/assignments' },
+  { name: sidebarTexts[5], icon: '💬', path: '/parent/remarks' },
+  { name: sidebarTexts[6], icon: '🔔', path: '/parent/notices' },
+  { name: sidebarTexts[7], icon: '🏫', path: '/parent/communication' },
+];
 
   return (
     <>
@@ -175,7 +197,7 @@ export default function Sidebar() {
         <div className="p-6 flex items-center gap-3 border-b border-white/10">
           <img src="/parent/logo.jpeg" alt="SGS-SWAIS" className="h-10 w-auto" />
           <div className="flex-1 min-w-0">
-            <p className="text-xs text-gray-400">Parent Dashboard</p>
+            <p className="text-xs text-gray-400">{sidebarTexts[0]}</p>
           </div>
           {/* Close button — mobile only */}
           <button
@@ -226,7 +248,7 @@ export default function Sidebar() {
                 className="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-red-400 hover:bg-red-500/10 hover:text-red-300"
               >
                 <ArrowRightOnRectangleIcon className="w-5 h-5 shrink-0" />
-                <span className="font-medium">Logout</span>
+                <span className="font-medium">{sidebarTexts[8]}</span>
               </button>
             </li>
           </ul>
@@ -238,7 +260,7 @@ export default function Sidebar() {
               <span className="text-4xl">👨‍👩‍👦</span>
             </div>
             <p className="text-sm font-medium leading-tight">
-              Stay connected with your child&apos;s learning journey.
+              {sidebarTexts[9]}
             </p>
           </div>
         </div>

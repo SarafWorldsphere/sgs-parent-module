@@ -82,10 +82,87 @@ const CATEGORY_COLOR: Record<string, string> = {
 
 const FILTER_TABS = ['All', 'Unread', 'Academic', 'Leave Request', 'General Enquiry'];
 
+
+const MODAL_TEXTS = [
+  'Start a Conversation',
+  'Reach out to a teacher or school department',
+  'Recipient Teacher',
+  'Who would you like to contact?',
+  'Selected',
+  'Loading teacher…',
+  'Loading…',
+  'Category',
+  'Leave Period',
+  '(optional)',
+  'From Date',
+  'To Date',
+  'Subject / Reference',
+  'Topic / Subject',
+  'Leave Reason',
+  'Your Message',
+  'Please fill all required fields.',
+  'Failed to start conversation. Please try again.',
+  'e.g. Student Leave Request',
+  "e.g. Question about last week\'s Mathematics homework",
+  'Describe the reason for leave (e.g. Medical appointment, Family function…)',
+  'Write your message here…',
+  'Sending…',
+  'Submit Leave Request',
+  'Send Message',
+  'Leave period:',
+  'Leave date:',
+  'Academic',
+  'Leave Request',
+  'Homework',
+  'Behavior',
+  'Exam / Test',
+  'General Enquiry',
+  'PTM Request',
+];
+
+const PAGE_TEXTS = [
+  'Communication Center',
+  'Start Conversation',
+  'Search conversations…',
+  'All',
+  'Unread',
+  'No conversations yet',
+  'Start one using the + button above',
+  'Select a conversation',
+  '{pt(8)}',
+  'Start a Conversation',
+  'All Conversations',
+  'Translating…',
+  'No messages yet.',
+  'Send the first message below.',
+  'Write a message to the teacher…',
+  'Press Enter to send · Shift+Enter for new line',
+  'You: ',
+  'No messages yet',
+  'Just now',
+  'm ago',
+  'h ago',
+  'd ago',
+  'Academic',
+  'Leave Request',
+  'Homework',
+  'Behavior',
+  'Exam / Test',
+  'General Enquiry',
+  'PTM Request',
+];
+
+
+
 // ── Helpers ───────────────────────────────────────────────────────────────
 
 
-function timeAgo(iso: string | null): string {
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/TEST_/gi, '').replace(/_/g, ' ').replace(/\\s+/g, ' ').trim();
+}
+
+function timeAgo(iso: string | null, labels?: { justNow?: string; minutes?: string; hours?: string; days?: string }): string {
   if (!iso) return '';
 
   try {
@@ -102,10 +179,10 @@ function timeAgo(iso: string | null): string {
     const hours = Math.floor(diff / 3600000);
     const days = Math.floor(diff / 86400000);
 
-    if (mins < 1) return 'Just now';
-    if (mins < 60) return `${mins}m ago`;
-    if (hours < 24) return `${hours}h ago`;
-    if (days < 7) return `${days}d ago`;
+    if (mins < 1) return labels?.justNow ?? 'Just now';
+    if (mins < 60) return `${mins}${labels?.minutes ?? 'm ago'}`;
+    if (hours < 24) return `${hours}${labels?.hours ?? 'h ago'}`;
+    if (days < 7) return `${days}${labels?.days ?? 'd ago'}`;
 
     return date.toLocaleDateString('en-IN', {
       day: '2-digit',
@@ -175,11 +252,11 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-function categoryBadge(cat: string) {
+function categoryBadge(cat: string, displayCat?: string) {
   const cls = CATEGORY_COLOR[cat] ?? 'bg-gray-100 text-gray-600';
   return (
     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}`}>
-      {cat}
+      {displayCat ?? cat}
     </span>
   );
 }
@@ -191,12 +268,20 @@ function ConvItem({
   selected,
   displaySubject,
   displayPreview,
+  displayRecipientName,
+  displayYou,
+  displayNoMessages,
+  timeLabels,
   onClick,
 }: {
   conv: Conversation;
   selected: boolean;
   displaySubject?: string;
   displayPreview?: string;
+  displayRecipientName?: string;
+  displayYou?: string;
+  displayNoMessages?: string;
+  timeLabels?: { justNow?: string; minutes?: string; hours?: string; days?: string };
   onClick: () => void;
 }) {
   const isParentLast = conv.latest_sender === 'PARENT';
@@ -217,10 +302,10 @@ function ConvItem({
         <div className="flex-1 min-w-0">
           <div className="flex justify-between items-center gap-1">
             <p className="text-sm font-semibold text-white truncate">
-              {conv.recipient_name}
+              {displayRecipientName ?? conv.recipient_name}
             </p>
             <span className="text-[10px] text-slate-500 shrink-0">
-              {timeAgo(conv.latest_message_time ?? conv.updated_at)}
+              {timeAgo(conv.latest_message_time ?? conv.updated_at, timeLabels)}
             </span>
           </div>
           <p className="text-xs text-slate-400 truncate mt-0.5">
@@ -232,8 +317,8 @@ function ConvItem({
                 conv.unread_count > 0 ? 'font-semibold text-white' : 'text-slate-500'
               }`}
             >
-              {isParentLast ? 'You: ' : ''}
-              {displayPreview ?? conv.latest_message ?? 'No messages yet'}
+              {isParentLast ? (displayYou ?? 'You: ') : ''}
+              {displayPreview ?? conv.latest_message ?? (displayNoMessages ?? 'No messages yet')}
             </p>
             {conv.unread_count > 0 && (
               <span className="w-4 h-4 rounded-full bg-orange-500 text-white text-[9px] font-black flex items-center justify-center shrink-0">
@@ -252,12 +337,14 @@ function ConvItem({
 function MessageBubble({
   msg,
   displayText,
+  displaySenderName,
   speaking,
   fallback = false,
   onSpeak,
 }: {
   msg: Message;
   displayText: string;
+  displaySenderName: string;
   speaking: string | null;
   fallback?: boolean;
   onSpeak: () => void;
@@ -274,7 +361,7 @@ function MessageBubble({
         >
           {initials(msg.sender_name)}
         </div>
-        <span className="text-[11px] font-semibold text-slate-400">{msg.sender_name}</span>
+        <span className="text-[11px] font-semibold text-slate-400">{displaySenderName}</span>
         <span className="text-[10px] text-slate-600">·</span>
         <span className="text-[10px] text-slate-500">{msgTime(msg.created_at)}</span>
         <SpeakBtn
@@ -355,6 +442,22 @@ function NewConversationModal({
   const [error,       setError]       = useState('');
 
   const { activeField, startFor } = useSpeechInput(language);
+  const { displayed: modalTexts } = useTranslation(MODAL_TEXTS, language);
+  const mt = (index: number) => modalTexts[index] ?? MODAL_TEXTS[index];
+  const recipientNameTexts = useMemo(
+    () => uniqueRecipients.map(r => cleanDisplayText(r.name)),
+    [uniqueRecipients],
+  );
+  const { displayed: translatedRecipientNames } = useTranslation(recipientNameTexts, language);
+  const getRecipientDisplayName = (recipientItem: Recipient) => {
+    const index = uniqueRecipients.findIndex(
+      item => item.teacher_id === recipientItem.teacher_id &&
+        item.recipient_user_id === recipientItem.recipient_user_id
+    );
+    return index >= 0
+      ? translatedRecipientNames[index] ?? cleanDisplayText(recipientItem.name)
+      : cleanDisplayText(recipientItem.name);
+  };
 
   const isLeaveRequest = category === 'Leave Request';
 
@@ -362,9 +465,9 @@ function NewConversationModal({
     if (!isLeaveRequest) return firstMsg.trim();
     const parts: string[] = [];
     if (leaveFrom && leaveTo) {
-      parts.push(`Leave period: ${leaveFrom} to ${leaveTo}.`);
+      parts.push(`${mt(25)} ${leaveFrom} to ${leaveTo}.`);
     } else if (leaveFrom) {
-      parts.push(`Leave date: ${leaveFrom}.`);
+      parts.push(`${mt(26)} ${leaveFrom}.`);
     }
     if (firstMsg.trim()) parts.push(firstMsg.trim());
     return parts.join('\n');
@@ -374,7 +477,7 @@ function NewConversationModal({
     e.preventDefault();
     const finalMsg = buildFirstMessage();
     if (!recipient || !subject.trim() || !finalMsg) {
-      setError('Please fill all required fields.');
+      setError(mt(16));
       return;
     }
     setSubmitting(true);
@@ -394,19 +497,19 @@ function NewConversationModal({
       });
       onCreate(conv);
     } catch {
-      setError('Failed to start conversation. Please try again.');
+      setError(mt(17));
     } finally {
       setSubmitting(false);
     }
   };
 
   const subjectPlaceholder = isLeaveRequest
-    ? 'e.g. Student Leave Request'
-    : 'e.g. Question about last week\'s Mathematics homework';
+    ? mt(18)
+    : mt(19);
 
   const msgPlaceholder = isLeaveRequest
-    ? 'Describe the reason for leave (e.g. Medical appointment, Family function…)'
-    : 'Write your message here…';
+    ? mt(20)
+    : mt(21);
 
   return (
     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
@@ -414,9 +517,9 @@ function NewConversationModal({
         {/* Header */}
         <div className="flex justify-between items-center px-6 py-4 border-b border-white/10 shrink-0">
           <div>
-            <h3 className="font-bold text-white">Start a Conversation</h3>
+            <h3 className="font-bold text-white">{mt(0)}</h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Reach out to a teacher or school department
+              {mt(1)}
             </p>
           </div>
           <button
@@ -431,7 +534,7 @@ function NewConversationModal({
           {/* Select recipient */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-2">
-              {lockRecipient ? 'Recipient Teacher' : 'Who would you like to contact?'}
+              {lockRecipient ? mt(2) : mt(3)}
             </label>
             {lockRecipient ? (
               <div className="border border-orange-500/40 bg-orange-500/10 rounded-xl px-3.5 py-2.5 flex items-center gap-3">
@@ -441,19 +544,19 @@ function NewConversationModal({
                       {initials(recipient.name)}
                     </div>
                     <div>
-                      <p className="text-sm font-semibold text-white">{recipient.name}</p>
+                      <p className="text-sm font-semibold text-white">{getRecipientDisplayName(recipient)}</p>
                       <p className="text-[11px] text-slate-300">{recipient.role}</p>
                     </div>
-                    <span className="ml-auto text-orange-400 text-xs font-bold">Selected</span>
+                    <span className="ml-auto text-orange-400 text-xs font-bold">{mt(4)}</span>
                   </>
                 ) : (
-                  <p className="text-sm text-slate-300 py-1">Loading teacher…</p>
+                  <p className="text-sm text-slate-300 py-1">{mt(5)}</p>
                 )}
               </div>
             ) : (
               <div className="max-h-40 overflow-y-auto space-y-1.5 border border-white/10 rounded-xl p-2">
                 {uniqueRecipients.length === 0 ? (
-                  <p className="text-sm text-slate-400 text-center py-4">Loading…</p>
+                  <p className="text-sm text-slate-400 text-center py-4">{mt(6)}</p>
                 ) : (
                   uniqueRecipients.map((r, i) => (
                     <button
@@ -475,7 +578,7 @@ function NewConversationModal({
                         {initials(r.name)}
                       </div>
                       <div>
-                        <p className="text-sm font-semibold text-white">{r.name}</p>
+                        <p className="text-sm font-semibold text-white">{translatedRecipientNames[i] ?? r.name}</p>
                         <p className="text-[11px] text-slate-400">{r.role}</p>
                       </div>
                       {recipient?.name === r.name && (
@@ -491,15 +594,15 @@ function NewConversationModal({
           {/* Category */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-1.5">
-              Category
+              {mt(7)}
             </label>
             <select
               value={category}
               onChange={e => setCategory(e.target.value)}
               className="w-full border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-orange-400 bg-slate-700"
             >
-              {CATEGORIES.map(c => (
-                <option key={c} value={c}>{c}</option>
+              {CATEGORIES.map((c, index) => (
+                <option key={c} value={c}>{mt(27 + index)}</option>
               ))}
             </select>
           </div>
@@ -508,12 +611,12 @@ function NewConversationModal({
           {isLeaveRequest && (
             <div className="bg-teal-50 border border-teal-100 rounded-xl p-4 space-y-3">
               <p className="text-xs font-semibold text-teal-700">
-                Leave Period{' '}
-                <span className="text-gray-400 font-normal">(optional)</span>
+                {mt(8)}{' '}
+                <span className="text-gray-400 font-normal">{mt(9)}</span>
               </p>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs text-slate-400 block mb-1">From Date</label>
+                  <label className="text-xs text-slate-400 block mb-1">{mt(10)}</label>
                   <input
                     type="date"
                     value={leaveFrom}
@@ -522,7 +625,7 @@ function NewConversationModal({
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-slate-400 block mb-1">To Date</label>
+                  <label className="text-xs text-slate-400 block mb-1">{mt(11)}</label>
                   <input
                     type="date"
                     value={leaveTo}
@@ -538,7 +641,7 @@ function NewConversationModal({
           {/* Subject */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-1.5">
-              {isLeaveRequest ? 'Subject / Reference' : 'Topic / Subject'}{' '}
+              {isLeaveRequest ? mt(12) : mt(13)}{' '}
               <span className="text-red-400">*</span>
             </label>
             <div className="flex items-center gap-2">
@@ -565,7 +668,7 @@ function NewConversationModal({
           {/* Message / Leave reason */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-1.5">
-              {isLeaveRequest ? 'Leave Reason' : 'Your Message'}{' '}
+              {isLeaveRequest ? mt(14) : mt(15)}{' '}
               <span className="text-red-400">*</span>
             </label>
             <div className="flex items-end gap-2">
@@ -601,10 +704,10 @@ function NewConversationModal({
             className="w-full bg-orange-500 hover:bg-orange-600 disabled:bg-orange-200 text-white font-bold py-3 rounded-xl text-sm transition-colors"
           >
             {submitting
-              ? 'Sending…'
+              ? mt(22)
               : isLeaveRequest
-              ? 'Submit Leave Request'
-              : 'Send Message'}
+              ? mt(23)
+              : mt(24)}
           </button>
         </form>
       </div>
@@ -646,41 +749,56 @@ function CommunicationCenterInner() {
 
   const { activeField, startFor }  = useSpeechInput(language);
   const { speaking, speak, fallbackLang } = useTTS();
+  const { displayed: pageTexts } = useTranslation(PAGE_TEXTS, language);
+  const pt = (index: number) => pageTexts[index] ?? PAGE_TEXTS[index];
+  const categoryLabels = useTranslation(CATEGORIES, language).displayed;
 
   // Stable source arrays for translation — only change when IDs change
   const convIdKey = useMemo(() => conversations.map(c => c.conv_id).join(','), [conversations]);
   const convSubjectTexts = useMemo(
-    () => conversations.map(c => c.subject),
+    () => conversations.map(c => cleanDisplayText(c.subject)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [convIdKey],
   );
   const convPreviewTexts = useMemo(
-    () => conversations.map(c => c.latest_message ?? ''),
+    () => conversations.map(c => cleanDisplayText(c.latest_message ?? '')),
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    [convIdKey],
+  );
+  const convRecipientTexts = useMemo(
+    () => conversations.map(c => cleanDisplayText(c.recipient_name ?? '')),
     [convIdKey],
   );
   const msgIdKey = useMemo(() => messages.map(m => m.message_id).join(','), [messages]);
   const msgTexts = useMemo(
-    () => messages.map(m => m.message),
+    () => messages.map(m => cleanDisplayText(m.message)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [msgIdKey],
   );
 
   const { displayed: dispSubjects, translating: translatingConvs } = useTranslation(convSubjectTexts, language);
   const { displayed: dispPreviews }                                 = useTranslation(convPreviewTexts, language);
+  const { displayed: dispRecipientNames }                            = useTranslation(convRecipientTexts, language);
   const { displayed: msgTranslations, translating: translatingMsgs } = useTranslation(msgTexts, language);
+  const senderNameTexts = useMemo(
+    () => messages.map(m => cleanDisplayText(m.sender_name)),
+    [msgIdKey],
+  );
+  const { displayed: translatedSenderNames } = useTranslation(senderNameTexts, language);
+
 
   // Build conv_id → {subject, preview} map from translated parallel arrays
   const convTranslations = useMemo(() => {
-    const map: Record<number, { subject: string; preview: string }> = {};
+    const map: Record<number, { subject: string; preview: string; recipientName: string }> = {};
     conversations.forEach((c, i) => {
       map[c.conv_id] = {
-        subject: dispSubjects[i] ?? c.subject,
-        preview: dispPreviews[i] ?? c.latest_message ?? '',
+        subject: dispSubjects[i] ?? cleanDisplayText(c.subject),
+        preview: dispPreviews[i] ?? cleanDisplayText(c.latest_message ?? ''),
+        recipientName: dispRecipientNames[i] ?? cleanDisplayText(c.recipient_name),
       };
     });
     return map;
-  }, [conversations, dispSubjects, dispPreviews]);
+  }, [conversations, dispSubjects, dispPreviews, dispRecipientNames]);
 
   // Load conversations — guard against firing before real IDs are available
   const loadConversations = useCallback(async () => {
@@ -997,12 +1115,12 @@ function CommunicationCenterInner() {
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <ChatBubbleLeftRightIcon className="w-5 h-5 text-orange-500" />
-                <h2 className="font-bold text-white text-sm">Communication Center</h2>
+                <h2 className="font-bold text-white text-sm">{pt(0)}</h2>
               </div>
               <button
                 onClick={() => setShowModal(true)}
                 className="w-7 h-7 rounded-lg bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center transition-colors"
-                title="Start Conversation"
+                title={pt(1)}
               >
                 <PlusIcon className="w-4 h-4" />
               </button>
@@ -1013,7 +1131,7 @@ function CommunicationCenterInner() {
               <MagnifyingGlassIcon className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search conversations…"
+                placeholder={pt(2)}
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 className="w-full pl-9 pr-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs text-white placeholder:text-slate-500 outline-none focus:border-orange-400 transition-all"
@@ -1022,7 +1140,7 @@ function CommunicationCenterInner() {
 
             {/* Filter tabs */}
             <div className="flex gap-1 overflow-x-auto pb-0.5">
-              {FILTER_TABS.map(f => (
+              {FILTER_TABS.map((f, index) => (
                 <button
                   key={f}
                   onClick={() => setFilter(f)}
@@ -1030,7 +1148,7 @@ function CommunicationCenterInner() {
                     filter === f ? 'bg-orange-600 text-white' : 'text-slate-400 hover:bg-white/10'
                   }`}
                 >
-                  {f}
+                  {index === 0 ? pt(3) : index === 1 ? pt(4) : categoryLabels[CATEGORIES.indexOf(f)] ?? f}
                 </button>
               ))}
             </div>
@@ -1045,8 +1163,8 @@ function CommunicationCenterInner() {
             ) : filtered.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-center px-4">
                 <ChatBubbleLeftRightIcon className="w-10 h-10 text-slate-600 mb-3" />
-                <p className="text-sm font-semibold text-slate-400">No conversations yet</p>
-                <p className="text-xs text-slate-500 mt-1">Start one using the + button above</p>
+                <p className="text-sm font-semibold text-slate-400">{pt(5)}</p>
+                <p className="text-xs text-slate-500 mt-1">{pt(6)}</p>
               </div>
             ) : (
               filtered.map(c => (
@@ -1056,6 +1174,10 @@ function CommunicationCenterInner() {
                   selected={selected?.conv_id === c.conv_id}
                   displaySubject={convTranslations[c.conv_id]?.subject}
                   displayPreview={convTranslations[c.conv_id]?.preview || undefined}
+                  displayRecipientName={convTranslations[c.conv_id]?.recipientName}
+                  displayYou={pt(16)}
+                  displayNoMessages={pt(17)}
+                  timeLabels={{ justNow: pt(18), minutes: pt(19), hours: pt(20), days: pt(21) }}
                   onClick={() => { setSelected(c); setMobileView('thread'); }}
                 />
               ))
@@ -1068,16 +1190,16 @@ function CommunicationCenterInner() {
           {!selected ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
               <ChatBubbleLeftRightIcon className="w-14 h-14 text-slate-600 mb-4" />
-              <h3 className="text-base font-bold text-slate-400">Select a conversation</h3>
+              <h3 className="text-base font-bold text-slate-400">{pt(7)}</h3>
               <p className="text-sm text-slate-500 mt-1 max-w-xs">
-                Choose a conversation from the left panel to view messages and reply.
+                {pt(8)}
               </p>
               <button
                 onClick={() => setShowModal(true)}
                 className="mt-5 inline-flex items-center gap-2 bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold px-5 py-2.5 rounded-xl transition-colors"
               >
                 <PlusIcon className="w-4 h-4" />
-                Start a Conversation
+                {pt(9)}
               </button>
             </div>
           ) : (
@@ -1089,7 +1211,7 @@ function CommunicationCenterInner() {
                   onClick={() => setMobileView('list')}
                   className="md:hidden flex items-center gap-1.5 text-xs font-semibold text-orange-400 hover:text-orange-300 mb-3 transition-colors"
                 >
-                  <span>←</span> All Conversations
+                  <span>←</span> {pt(10)}
                 </button>
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center text-white text-sm font-black shrink-0">
@@ -1098,9 +1220,9 @@ function CommunicationCenterInner() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-bold text-white text-sm">
-                        {selected.recipient_name}
+                        {convTranslations[selected.conv_id]?.recipientName ?? selected.recipient_name}
                       </h3>
-                      {categoryBadge(selected.category)}
+                      {categoryBadge(selected.category, categoryLabels[CATEGORIES.indexOf(selected.category)] ?? selected.category)}
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           selected.status === 'OPEN'
@@ -1113,7 +1235,7 @@ function CommunicationCenterInner() {
                       {translatingMsgs && (
                         <span className="text-[10px] text-orange-400 font-semibold flex items-center gap-1">
                           <span className="w-2.5 h-2.5 rounded-full border border-orange-400 border-t-transparent animate-spin inline-block" />
-                          Translating…
+                          {pt(11)}
                         </span>
                       )}
                     </div>
@@ -1132,8 +1254,8 @@ function CommunicationCenterInner() {
                   </div>
                 ) : messages.length === 0 ? (
                   <div className="flex flex-col items-center justify-center h-full text-center">
-                    <p className="text-sm text-slate-400">No messages yet.</p>
-                    <p className="text-xs text-slate-500 mt-1">Send the first message below.</p>
+                    <p className="text-sm text-slate-400">{pt(12)}</p>
+                    <p className="text-xs text-slate-500 mt-1">{pt(13)}</p>
                   </div>
                 ) : (
                   <>
@@ -1149,7 +1271,7 @@ function CommunicationCenterInner() {
                       <div className="flex-1 h-px bg-white/10" />
                     </div>
                     {messages.map((m, i) => {
-                      const dispText  = msgTranslations[i] ?? m.message;
+                      const dispText  = msgTranslations[i] ?? cleanDisplayText(m.message);
                       const ttsKey    = `msg_${m.message_id}`;
                       const isFallback = !!fallbackLang && speaking === ttsKey;
                       return (
@@ -1157,6 +1279,7 @@ function CommunicationCenterInner() {
                           key={m.message_id}
                           msg={m}
                           displayText={dispText}
+                          displaySenderName={translatedSenderNames[i] ?? cleanDisplayText(m.sender_name)}
                           speaking={speaking}
                           fallback={isFallback}
                           onSpeak={() => speak(dispText, language, ttsKey)}
@@ -1181,7 +1304,7 @@ function CommunicationCenterInner() {
                         handleSend(e as any);
                       }
                     }}
-                    placeholder="Write a message to the teacher…"
+                    placeholder={pt(14)}
                     className="flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none focus:border-orange-400 resize-none transition-all"
                   />
                   <MicBtn
@@ -1202,7 +1325,7 @@ function CommunicationCenterInner() {
                   </button>
                 </form>
                 <p className="text-[10px] text-slate-600 mt-1.5 ml-1">
-                  Press Enter to send · Shift+Enter for new line
+                  {pt(15)}
                 </p>
               </div>
             </>

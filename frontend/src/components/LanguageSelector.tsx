@@ -1,3 +1,4 @@
+
 'use client';
 
 interface LanguageSelectorProps {
@@ -8,15 +9,29 @@ interface LanguageSelectorProps {
 
 const LANGUAGES = [
   { code: 'en', label: 'English' },
-  { code: 'hi', label: 'Hindi' },
-  { code: 'te', label: 'Telugu' },
-  { code: 'or', label: 'Odia' },
+  { code: 'hi', label: 'हिन्दी' },
+  { code: 'te', label: 'తెలుగు' },
 ];
 
-export default function LanguageSelector({ currentLang, onSelect, disabled }: LanguageSelectorProps) {
+const LABELS: Record<string, string> = {
+  en: 'Translate To',
+  hi: 'इस भाषा में अनुवाद करें',
+  te: 'ఈ భాషలోకి అనువదించండి',
+};
+
+export default function LanguageSelector({
+  currentLang,
+  onSelect,
+  disabled,
+}: LanguageSelectorProps) {
+  const label = LABELS[currentLang] || LABELS.en;
+
   return (
     <div className="flex flex-col">
-      <label className="text-sm font-semibold text-gray-600 mb-1">Translate To</label>
+      <label className="text-sm font-semibold text-gray-600 mb-1">
+        {label}
+      </label>
+
       <select
         value={currentLang}
         onChange={(e) => onSelect(e.target.value)}

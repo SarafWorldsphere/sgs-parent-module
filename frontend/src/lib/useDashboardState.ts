@@ -25,6 +25,7 @@ import { fetchMe, getSessionToken, setSessionToken, PARENT_NAME_KEY, SESSION_EVE
 
 const DEMO_PARENT_ID = 10;
 const IS_DEV = process.env.NODE_ENV === 'development';
+const SUPPORTED_LANGUAGES = ['en', 'te', 'hi'] as const;
 
 /** Pull `?token=` out of the address bar, if the login portal put one there. */
 function takeTokenFromUrl(): string | null {
@@ -63,7 +64,18 @@ export function useDashboardState() {
     const savedStudent = localStorage.getItem('sgs_student_id');
     const savedLang    = localStorage.getItem('sgs_language');
     const savedName    = localStorage.getItem(PARENT_NAME_KEY);
-    if (savedLang) setLanguage(savedLang);
+   const validLang =
+    savedLang && SUPPORTED_LANGUAGES.includes(
+    savedLang as typeof SUPPORTED_LANGUAGES[number]
+    )
+    ? savedLang
+      : 'en';
+
+  setLanguage(validLang);
+
+  if (savedLang !== validLang) {
+    localStorage.setItem('sgs_language', validLang);
+    }
     if (savedName) setParentName(savedName);
 
     const handed = takeTokenFromUrl();
@@ -155,9 +167,42 @@ export function useDashboardState() {
   };
 
   const updateLanguage = (lang: string) => {
-    setLanguage(lang);
-    localStorage.setItem('sgs_language', lang);
+  if (!SUPPORTED_LANGUAGES.includes(
+    lang as typeof SUPPORTED_LANGUAGES[number]
+  )) {
+    console.warn('[SGS] Unsupported language:', lang);
+    return;
+  }
+
+  setLanguage(lang);
+  localStorage.setItem('sgs_language', lang);
+
+  window.dispatchEvent(
+    new CustomEvent('sgs:language-changed', {
+      detail: { language: lang },
+    })
+  );
+};
+useEffect(() => {
+  const handleLanguageChange = (event: Event) => {
+    const lang = (event as CustomEvent<{ language: string }>).detail?.language;
+
+    if (
+      lang &&
+      SUPPORTED_LANGUAGES.includes(
+        lang as typeof SUPPORTED_LANGUAGES[number]
+      )
+    ) {
+      setLanguage(lang);
+    }
   };
+
+  window.addEventListener('sgs:language-changed', handleLanguageChange);
+
+  return () => {
+    window.removeEventListener('sgs:language-changed', handleLanguageChange);
+  };
+}, []);
 
   /** Forget the session. Call on logout before redirecting to the portal. */
   const clearSession = () => {

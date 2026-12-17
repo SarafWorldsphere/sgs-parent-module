@@ -99,16 +99,66 @@ export const fetchNoticesHistory = async (studentId: number) => {
 //   return response.data;
 // };
 
+
 export const translateText = async (text: string, targetLang: string) => {
-  if (!text) return { translated_text: text, original_text: text };
-  if (targetLang === 'en') return { translated_text: text, original_text: text };
+  if (!text?.trim()) {
+    return { translated_text: text, original_text: text };
+  }
 
-  const result = await translateWithAI({ text, targetLang });
-  if (result.success) return result.data;
+  if (targetLang === 'en') {
+    return { translated_text: text, original_text: text };
+  }
 
-  // AI translation unavailable — return original text.
-  // translateCached will display raw text gracefully rather than crashing.
-  return { translated_text: text, original_text: text };
+  if (!['te', 'hi'].includes(targetLang)) {
+    throw new Error(`Unsupported language: ${targetLang}`);
+  }
+
+  const response = await api.post('/translate', {
+    text,
+    target_lang: targetLang,
+  });
+
+  const translated = response.data?.translated_text;
+
+  if (!translated || !translated.trim()) {
+    throw new Error('Translation API returned an empty response');
+  }
+
+  return {
+    translated_text: translated,
+    original_text: text,
+  };
+};
+export const translateBatchTexts = async (
+  texts: string[],
+  targetLang: string
+): Promise<string[]> => {
+  if (!texts.length) return [];
+
+  if (targetLang === 'en') return texts;
+
+  if (!['te', 'hi'].includes(targetLang)) {
+    throw new Error(`Unsupported language: ${targetLang}`);
+  }
+
+  const response = await api.post('/translate/batch', {
+    texts,
+    target_lang: targetLang,
+  });
+
+  const translations = response.data?.translations;
+
+  if (
+    !Array.isArray(translations) ||
+    translations.length !== texts.length ||
+    translations.some(
+      (item: unknown) => typeof item !== 'string' || !item.trim()
+    )
+  ) {
+    throw new Error('Batch translation API returned an invalid response.');
+  }
+
+  return translations;
 };
 
 // DISABLED: requestCall — POST /request-call backend route is commented out.

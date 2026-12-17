@@ -358,6 +358,12 @@ class TranslateResponse(BaseModel):
     translated_text: str
     original_text: str
 
+class BatchTranslateRequest(BaseModel):
+    texts: list[str]
+    target_lang: str
+
+class BatchTranslateResponse(BaseModel):
+    translations: list[str]
 class CallRequestCreate(BaseModel):
     parent_id: int
     student_id: int

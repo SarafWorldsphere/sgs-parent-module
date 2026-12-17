@@ -128,6 +128,67 @@ const SkeletonAssessmentCard = () => (
 export default function AssessmentsPage() {
   const router = useRouter();
   const { studentId, setStudentId, parentId, language, setLanguage } = useDashboard();
+  const { displayed: assessmentTexts } = useTranslation(
+  [
+    'Assessments',
+    "View your child's assessment history and academic performance.",
+    'All Subjects',
+    'All Time',
+    'Current Academic Year',
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+    'Quarter 1',
+    'Quarter 2',
+    'Quarter 3',
+    'Quarter 4',
+    'Custom Date Range',
+    'result',
+    'results',
+    'From',
+    'To',
+    'Total Assessments',
+    'Completed',
+    'Average Percentage',
+    'Overall performance',
+    'Highest Score',
+    'Top result',
+    'Lowest Score',
+    'Needs focus',
+    'Performance Trend',
+    'Percentage over time',
+    'Subject-wise Performance',
+    'Average percentage by subject',
+    'Avg %',
+    'No data for selected filters',
+    'No assessments found.',
+    'Try adjusting your subject or timeline filters.',
+    'View Details',
+    'Talk to Teacher',
+    'out of',
+    'marks',
+    'Assessment Information',
+    'Subject',
+    'Chapter',
+    'Teacher',
+    'Assessment Type',
+    'Date',
+    'Max Marks',
+    'AI Performance Summary',
+    'Generate AI Summary',
+    'AI Insight',
+  ],
+  language
+);
 
   const [assessments, setAssessments] = useState<Assessment[]>([]);
   const [isLoading, setIsLoading]     = useState(true);
@@ -183,7 +244,7 @@ export default function AssessmentsPage() {
     () => ['All Subjects', ...Array.from(new Set(assessments.map(a => a.subject)))],
     [assessments],
   );
-
+  const { displayed: translatedSubjects } = useTranslation(subjects, language);
   // ── Client-side filter ────────────────────────────────────────────────────
 
   const filtered = useMemo(() => {
@@ -291,6 +352,16 @@ export default function AssessmentsPage() {
     }));
   }, [filtered]);
 
+  const chartSubjectTexts = useMemo(
+  () => subjectData.map(item => item.subject),
+  [subjectData]
+);
+
+const { displayed: translatedChartSubjects } = useTranslation(
+  chartSubjectTexts,
+  language
+);
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
@@ -309,9 +380,9 @@ export default function AssessmentsPage() {
 
           {/* ── HEADER ────────────────────────────────────────────────────── */}
           <div>
-            <h1 className="text-3xl font-black text-white leading-tight">Assessments</h1>
+            <h1 className="text-3xl font-black text-white leading-tight">{assessmentTexts[0]}</h1>
             <p className="text-sm font-medium text-slate-400 mt-1">
-              View your child&apos;s assessment history and academic performance.
+              {assessmentTexts[1]}
             </p>
           </div>
 
@@ -324,8 +395,10 @@ export default function AssessmentsPage() {
                 onChange={e => setSubjectFilter(e.target.value)}
                 className="bg-slate-800 border border-white/10 text-white text-sm font-semibold rounded-lg px-3 py-2 outline-none min-w-[120px] flex-1 sm:flex-none"
               >
-                {subjects.map(s => (
-                  <option key={s} value={s}>{s}</option>
+                {subjects.map((s, index) => (
+                  <option key={s} value={s}>
+                    {s === 'All Subjects' ? assessmentTexts[2] : translatedSubjects[index]}
+                  </option>
                 ))}
               </select>
 
@@ -335,14 +408,16 @@ export default function AssessmentsPage() {
                 onChange={e => { setTimelineFilter(e.target.value); setCustomStart(''); setCustomEnd(''); }}
                 className="bg-slate-800 border border-white/10 text-white text-sm font-semibold rounded-lg px-3 py-2 outline-none min-w-[120px] flex-1 sm:flex-none"
               >
-                {TIMELINE_OPTIONS.map(t => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
+               {TIMELINE_OPTIONS.map((t, index) => (
+                <option key={t} value={t}>
+                  {assessmentTexts[index + 3]}
+                </option>
+              ))}
               </select>
 
               {filtered.length > 0 && (
                 <span className="text-xs font-semibold text-slate-400 ml-auto">
-                  {filtered.length} result{filtered.length !== 1 ? 's' : ''}
+                  {filtered.length} {filtered.length !== 1 ? assessmentTexts[23] : assessmentTexts[22]}
                 </span>
               )}
             </div>
@@ -387,24 +462,24 @@ export default function AssessmentsPage() {
               {/* ── SUMMARY CARDS ──────────────────────────────────────────── */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <StatCard
-                  label="Total Assessments"
+                  label={assessmentTexts[26]}
                   value={stats.total.toString()}
-                  sub="Completed"
+                  sub={assessmentTexts[27]}
                 />
                 <StatCard
-                  label="Average Percentage"
+                  label={assessmentTexts[28]}
                   value={`${stats.avg.toFixed(1)}%`}
-                  sub="Overall performance"
+                  sub={assessmentTexts[29]}
                 />
                 <StatCard
-                  label="Highest Score"
+                  label={assessmentTexts[30]}
                   value={`${stats.highest}%`}
-                  sub="Top result"
+                  sub={assessmentTexts[31]}
                 />
                 <StatCard
-                  label="Lowest Score"
+                  label={assessmentTexts[32]}
                   value={`${stats.lowest}%`}
-                  sub="Needs focus"
+                  sub={assessmentTexts[33]}
                 />
               </div>
 
@@ -415,10 +490,10 @@ export default function AssessmentsPage() {
                   {/* Chart 1 — Performance Trend */}
                   <div className="bg-white/5 rounded-2xl border border-white/10 p-5">
                     <p className="text-xs font-black uppercase tracking-wider text-slate-400 mb-1">
-                      Performance Trend
+                      {assessmentTexts[34]}
                     </p>
                     <p className="text-sm font-bold text-slate-300 mb-4">
-                      Percentage over time
+                      {assessmentTexts[35]}
                     </p>
                     <div style={{ height: 240 }}>
                       <ResponsiveContainer width="100%" height="100%">
@@ -466,17 +541,20 @@ export default function AssessmentsPage() {
                   {/* Chart 2 — Subject-wise Performance */}
                   <div className="bg-white/5 rounded-2xl border border-white/10 p-5">
                     <p className="text-xs font-black uppercase tracking-wider text-slate-400 mb-1">
-                      Subject-wise Performance
+                      {assessmentTexts[36]}
                     </p>
                     <p className="text-sm font-bold text-slate-300 mb-4">
-                      Average percentage by subject
+                      {assessmentTexts[37]}
                     </p>
                     {subjectData.length > 0 ? (
                       <div style={{ height: 240 }}>
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
                             <Pie
-                              data={subjectData}
+                              data={subjectData.map((item, index) => ({
+                                ...item,
+                                subject: translatedChartSubjects[index] ?? item.subject,
+                              }))}
                               dataKey="avg_percentage"
                               nameKey="subject"
                               cx="50%"
@@ -494,7 +572,7 @@ export default function AssessmentsPage() {
                               ))}
                             </Pie>
                             <Tooltip
-                              formatter={(v: unknown) => [`${v ?? 0}%`, 'Avg %']}
+                              formatter={(v: unknown) => [`${v ?? 0}%`, '{assessmentTexts[38]}']}
                               contentStyle={{
                                 borderRadius: 12,
                                 border: '1px solid rgba(255,255,255,0.1)',
@@ -525,9 +603,9 @@ export default function AssessmentsPage() {
               {filtered.length === 0 ? (
                 <div className="py-20 text-center bg-white/5 rounded-2xl border border-white/10 border-dashed">
                   <p className="text-4xl mb-3">📋</p>
-                  <p className="text-white font-bold">No assessments found.</p>
+                  <p className="text-white font-bold">{assessmentTexts[40]}</p>
                   <p className="text-slate-400 text-sm mt-1">
-                    Try adjusting your subject or timeline filters.
+                    {assessmentTexts[41]}
                   </p>
                 </div>
               ) : (
@@ -594,7 +672,7 @@ export default function AssessmentsPage() {
                             onClick={() => setModalData(a)}
                             className="mt-3 w-full text-xs font-bold py-2 rounded-xl border border-white/10 text-slate-300 hover:bg-orange-500/10 hover:border-orange-500/40 hover:text-orange-400 transition-colors"
                           >
-                            View Details
+                            {assessmentTexts[42]}
                           </button>
                         </div>
                       </div>
@@ -635,7 +713,7 @@ export default function AssessmentsPage() {
                     }}
                     className="px-4 py-2.5 rounded-xl font-semibold text-sm border border-blue-400/30 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25 transition-colors flex items-center gap-1.5"
                   >
-                    💬 Talk to Teacher
+                    💬 {assessmentTexts[43]}
                   </button>
                 )}
                 <button
@@ -670,7 +748,7 @@ export default function AssessmentsPage() {
                       {dM[5] ?? modalData.performance_badge}
                     </p>
                     <p className="text-sm font-bold mt-1" style={{ color: c.text }}>
-                      {modalData.marks_obtained} out of {modalData.max_marks} marks
+                      {modalData.marks_obtained} {assessmentTexts[44]} {modalData.max_marks} {assessmentTexts[45]}
                     </p>
                   </div>
                 </div>
@@ -678,16 +756,16 @@ export default function AssessmentsPage() {
                 {/* Assessment details grid */}
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-3">
-                    Assessment Information
+                    {assessmentTexts[46]}
                   </p>
                   <div className="grid grid-cols-2 gap-3">
                     {[
-                      { label: 'Subject',        value: dM[3] ?? modalData.subject },
-                      { label: 'Chapter',        value: dM[1] ?? modalData.chapter_name },
-                      { label: 'Teacher',        value: dM[2] ?? modalData.teacher_name },
-                      { label: 'Assessment Type', value: dM[4] ?? modalData.assessment_type },
-                      { label: 'Date',           value: modalData.assessment_date },
-                      { label: 'Max Marks',      value: String(modalData.max_marks) },
+                      { label: assessmentTexts[47],        value: dM[3] ?? modalData.subject },
+                      { label: assessmentTexts[48],        value: dM[1] ?? modalData.chapter_name },
+                      { label: assessmentTexts[49],        value: dM[2] ?? modalData.teacher_name },
+                      { label: assessmentTexts[50],        value: dM[4] ?? modalData.assessment_type },
+                      { label: assessmentTexts[51],        value: modalData.assessment_date },
+                      { label: assessmentTexts[52],        value: String(modalData.max_marks) },
                     ].map(({ label, value }) => (
                       <div key={label} className="p-3 bg-white/5 rounded-xl border border-white/10">
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">

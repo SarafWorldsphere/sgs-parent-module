@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { fetchParentChildren } from '@/lib/api';
+import { useTranslation } from '@/lib/multilingual';
+import { useDashboard } from '@/lib/DashboardContext';
 
 interface ChildItem {
   student_id: number;
@@ -19,6 +21,12 @@ interface ChildSelectorProps {
   parentId?: number;
 }
 
+// Display-only cleanup: preserve original API values and IDs for selection.
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/TEST_/gi, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export default function ChildSelector({
   currentStudentId,
   onSelect,
@@ -29,6 +37,7 @@ export default function ChildSelector({
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const { language } = useDashboard();
 
   useEffect(() => {
     if (!parentId) {
@@ -74,6 +83,28 @@ export default function ChildSelector({
     };
   }, [open]);
 
+  // Translate the cleaned display names while keeping student IDs and source data unchanged.
+  const childNamesToTranslate = children.map(child => cleanDisplayText(child.full_name));
+  const { displayed: translatedChildNames } = useTranslation(childNamesToTranslate, language);
+  const { displayed: selectorTexts } = useTranslation([
+    'Select Child',
+    'Set',
+    'in localStorage',
+    'No children found (parent',
+    'Roll No:',
+    'Adm No:',
+  ], language);
+
+  const translatedNameByStudentId = new Map(
+    children.map((child, index) => [
+      child.student_id,
+      translatedChildNames[index] ?? cleanDisplayText(child.full_name),
+    ])
+  );
+
+  const displayChildName = (child: ChildItem) =>
+    translatedNameByStudentId.get(child.student_id) ?? cleanDisplayText(child.full_name);
+
   if (loading) {
     return <div className="h-14 w-64 bg-white/10 animate-pulse rounded-2xl" />;
   }
@@ -82,7 +113,7 @@ export default function ChildSelector({
     return (
       <div className="flex items-center gap-2 text-xs text-gray-400 font-medium px-3 py-2 bg-gray-50 rounded-full border border-gray-200">
         <span>👤</span>
-        <span>Set <code className="font-mono">sgs_parent_id</code> in localStorage</span>
+        <span>{selectorTexts[1] ?? 'Set'} <code className="font-mono">sgs_parent_id</code> {selectorTexts[2] ?? 'in localStorage'}</span>
       </div>
     );
   }
@@ -91,7 +122,7 @@ export default function ChildSelector({
     return (
       <div className="flex items-center gap-2 text-xs text-gray-400 font-medium px-3 py-2 bg-gray-50 rounded-full border border-gray-200">
         <span>👤</span>
-        <span>No children found (parent {parentId})</span>
+        <span>{selectorTexts[3] ?? 'No children found (parent'} {parentId})</span>
       </div>
     );
   }
@@ -100,12 +131,12 @@ export default function ChildSelector({
   const formatSubline = (child: ChildItem) => {
     const roll = (child.roll_no || child.admission_no || '').trim() || '—';
     const adm = (child.admission_no || '').trim() || '—';
-    return `Roll No: ${roll} • Adm No: ${adm}`;
+    return `${selectorTexts[4] ?? 'Roll No:'} ${roll} • ${selectorTexts[5] ?? 'Adm No:'} ${adm}`;
   };
 
   return (
     <div ref={containerRef} className="relative flex flex-col min-w-0 flex-1 max-w-[360px]">
-      <label className="text-xs font-semibold text-slate-400 mb-1 ml-1">Select Child</label>
+      <label className="text-xs font-semibold text-slate-400 mb-1 ml-1">{selectorTexts[0] ?? 'Select Child'}</label>
       <button
         type="button"
         disabled={disabled || loading}
@@ -115,11 +146,11 @@ export default function ChildSelector({
         className="flex items-center gap-2.5 bg-white border border-gray-200 rounded-2xl px-3.5 py-2 shadow-sm min-w-0 text-left hover:border-orange-300 transition-colors disabled:opacity-50 cursor-pointer"
       >
         <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 font-bold shrink-0">
-          {activeChild?.full_name?.replace(/^TEST_/i, '').charAt(0) || 'S'}
+          {displayChildName(activeChild).charAt(0) || 'S'}
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-gray-900 text-xs sm:text-sm font-bold truncate leading-tight">
-            {activeChild.full_name} &bull; {activeChild.class_name} {activeChild.section}
+            {displayChildName(activeChild)} &bull; {cleanDisplayText(activeChild.class_name)} {cleanDisplayText(activeChild.section)}
           </p>
           <p className="text-[11px] text-gray-500 font-medium truncate leading-tight mt-0.5">
             {formatSubline(activeChild)}
@@ -160,11 +191,11 @@ export default function ChildSelector({
                 }`}
               >
                 <div className="w-7 h-7 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 text-xs font-bold shrink-0">
-                  {child.full_name?.replace(/^TEST_/i, '').charAt(0) || 'S'}
+                  {displayChildName(child).charAt(0) || 'S'}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-gray-900 text-xs sm:text-sm font-bold truncate leading-tight">
-                    {child.full_name} &bull; {child.class_name} {child.section}
+                    {displayChildName(child)} &bull; {cleanDisplayText(child.class_name)} {cleanDisplayText(child.section)}
                   </p>
                   <p className="text-[11px] text-gray-500 font-medium truncate leading-tight mt-0.5">
                     {formatSubline(child)}
