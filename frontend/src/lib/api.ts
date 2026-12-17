@@ -141,24 +141,33 @@ export const translateBatchTexts = async (
     throw new Error(`Unsupported language: ${targetLang}`);
   }
 
-  const response = await api.post('/translate/batch', {
-    texts,
-    target_lang: targetLang,
-  });
+  const BATCH_SIZE = 10;
+  const allTranslations: string[] = [];
 
-  const translations = response.data?.translations;
+  for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+    const batch = texts.slice(i, i + BATCH_SIZE);
 
-  if (
-    !Array.isArray(translations) ||
-    translations.length !== texts.length ||
-    translations.some(
-      (item: unknown) => typeof item !== 'string' || !item.trim()
-    )
-  ) {
-    throw new Error('Batch translation API returned an invalid response.');
+    const response = await api.post('/translate/batch', {
+      texts: batch,
+      target_lang: targetLang,
+    });
+
+    const translations = response.data?.translations;
+
+    if (
+      !Array.isArray(translations) ||
+      translations.length !== batch.length ||
+      translations.some(
+        (item: unknown) => typeof item !== 'string' || !item.trim()
+      )
+    ) {
+      throw new Error('Batch translation API returned an invalid response.');
+    }
+
+    allTranslations.push(...translations);
   }
 
-  return translations;
+  return allTranslations;
 };
 
 // DISABLED: requestCall — POST /request-call backend route is commented out.
