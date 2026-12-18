@@ -38,23 +38,9 @@ router = APIRouter(prefix="/comm", tags=["Communication"])
 # ── Available teachers / departments for a student's class ─────────────────
 
 
-@router.get("/teachers/{student_id}", response_model=List[TeacherOptionSchema])
-def get_available_recipients(
-    student_id: int,
-    db: Session = Depends(get_db),
-    current: ParentMaster = Depends(get_current_parent_or_demo)
-):
-    verify_student_ownership(db, current, student_id)
-
-    student = (
-        db.query(StudentMaster)
-        .filter(StudentMaster.student_id == student_id)
-        .first()
-    )
-
-    if not student:
-        raise HTTPException(status_code=404, detail="Student not found")
-
+def _class_teachers(db: Session, student) -> list:
+    """Every teacher of this child's class and section: teacher_id, name,
+    recipient_user_id (often None on SGS), subjects, role label."""
     sql = text(f"""
         WITH teacher_assignments AS (
 
@@ -101,6 +87,7 @@ def get_available_recipients(
             tm.teacher_id::text AS teacher_id,
             um.user_id AS recipient_user_id,
             tm.full_name AS name,
+            ga.subjects AS subjects,
 
             CASE
                 WHEN COALESCE(ga.subjects, '') <> ''
@@ -130,13 +117,33 @@ def get_available_recipients(
         ORDER BY tm.full_name
     """)
 
-    rows = db.execute(
+    return db.execute(
         sql,
         {
             "class_id": student.class_id,
             "section": student.section
         }
     ).mappings().all()
+
+
+@router.get("/teachers/{student_id}", response_model=List[TeacherOptionSchema])
+def get_available_recipients(
+    student_id: int,
+    db: Session = Depends(get_db),
+    current: ParentMaster = Depends(get_current_parent_or_demo)
+):
+    verify_student_ownership(db, current, student_id)
+
+    student = (
+        db.query(StudentMaster)
+        .filter(StudentMaster.student_id == student_id)
+        .first()
+    )
+
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    rows = _class_teachers(db, student)
 
     return [
         TeacherOptionSchema(
@@ -155,6 +162,20 @@ def get_available_recipients(
 @router.get("/conversations/{student_id}", response_model=List[ConversationSummarySchema])
 def list_conversations(student_id: int, db: Session = Depends(get_db), current: ParentMaster = Depends(get_current_parent_or_demo)):
     verify_student_ownership(db, current, student_id)
+    student = db.query(StudentMaster).filter(StudentMaster.student_id == student_id).first()
+    teachers = _class_teachers(db, student) if student else []
+    by_id = {str(r["teacher_id"]): r for r in teachers}
+    by_name = {}
+    for r in teachers:
+        by_name.setdefault((r["name"] or "").strip().lower(), []).append(r)
+
+    def teacher_for(t):
+        # By id first; for older rows, by name when exactly one class teacher has it.
+        if t.recipient_teacher_id and str(t.recipient_teacher_id) in by_id:
+            return by_id[str(t.recipient_teacher_id)]
+        same = by_name.get((t.recipient_name or "").strip().lower(), [])
+        return same[0] if len(same) == 1 else None
+
     tickets = (
         db.query(SupportTicket)
         .filter(
@@ -183,6 +204,7 @@ def list_conversations(student_id: int, db: Session = Depends(get_db), current: 
             )
             .count()
         )
+        tr = teacher_for(t)
         result.append(ConversationSummarySchema(
             conv_id=t.ticket_id,
             subject=t.subject or "Untitled",
@@ -195,6 +217,8 @@ def list_conversations(student_id: int, db: Session = Depends(get_db), current: 
             latest_message_time=latest.created_at.isoformat() if latest and latest.created_at else None,
             latest_sender=latest.sender_type if latest else None,
             unread_count=unread,
+            recipient_teacher_id=(str(tr["teacher_id"]) if tr else t.recipient_teacher_id),
+            teacher_subject=(tr["subjects"] if tr else None),
         ))
     return result
 
@@ -229,6 +253,21 @@ def create_conversation(body: CreateConversationSchema, db: Session = Depends(ge
             if tm_row:
                 resolved_user_id = tm_row[0]
 
+    # The teacher by id. The picker sends it; an older client sends only the
+    # name, so resolve it among this child's class teachers when unambiguous.
+    student = db.query(StudentMaster).filter(StudentMaster.student_id == body.student_id).first()
+    class_teachers = _class_teachers(db, student) if student else []
+    teacher_id = (body.recipient_teacher_id or "").strip() or None
+    picked = next((r for r in class_teachers if str(r["teacher_id"]) == str(teacher_id)), None) if teacher_id else None
+    if teacher_id and picked is None:
+        # Not a teacher of this child's class: refuse rather than misroute.
+        raise HTTPException(status_code=400, detail="That teacher does not teach this student's class")
+    if picked is None and body.recipient_name:
+        same = [r for r in class_teachers
+                if (r["name"] or "").strip().lower() == body.recipient_name.strip().lower()]
+        if len(same) == 1:
+            picked = same[0]
+
     ref = f"CONV-{str(uuid.uuid4())[:8].upper()}"
     ticket = SupportTicket(
         ticket_number=ref,
@@ -238,6 +277,7 @@ def create_conversation(body: CreateConversationSchema, db: Session = Depends(ge
         category=body.category,
         recipient_name=body.recipient_name,
         recipient_user_id=resolved_user_id,
+        recipient_teacher_id=str(picked["teacher_id"]) if picked else None,
         priority="MEDIUM",
         status="OPEN",
     )
@@ -269,6 +309,8 @@ def create_conversation(body: CreateConversationSchema, db: Session = Depends(ge
         latest_message_time=first_msg.created_at.isoformat() if first_msg.created_at else "",
         latest_sender="PARENT",
         unread_count=0,
+        recipient_teacher_id=ticket.recipient_teacher_id,
+        teacher_subject=picked["subjects"] if picked else None,
     )
 
 
