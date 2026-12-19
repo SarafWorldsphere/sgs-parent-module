@@ -798,64 +798,61 @@ export default function AssessmentsPage() {
                     </p>
 
                     {subjectData.length > 0 ? (
-                      <div style={{ height: 240 }}>
-                        <ResponsiveContainer width="100%" height="100%">
-                          <PieChart margin={{ top: 10, right: 25, bottom: 10, left: 25 }}>
-                            <Pie
-                              data={subjectData.map((item, index) => ({
-                                ...item,
-                                subject:
-                                  translatedChartSubjects[index] ??
-                                  item.subject,
-                              }))}
-                              dataKey="avg_percentage"
-                              nameKey="subject"
-                              cx="50%"
-                              cy="50%"
-                              outerRadius={65}
-                              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                              label={((p: any) =>
-                                `${p.name ?? ''} ${p.value ?? 0}%`) as any}
-                              labelLine={{
-                                stroke: '#D1D5DB',
-                              }}
-                            >
-                              {subjectData.map((_, i) => (
-                                <Cell
-                                  key={i}
-                                  fill={
-                                    PIE_COLORS[i % PIE_COLORS.length]
-                                  }
-                                />
-                              ))}
-                            </Pie>
+                      
+<div style={{ height: 300, width: '100%', minWidth: 0 }}>
+  <ResponsiveContainer width="100%" height="100%">
+    <PieChart margin={{ top: 20, right: 35, bottom: 20, left: 35 }}>
+      <Pie
+        data={subjectData.map((item, index) => ({
+          ...item,
+          subject:
+            translatedChartSubjects[index] ?? item.subject,
+        }))}
+        dataKey="avg_percentage"
+        nameKey="subject"
+        cx="50%"
+        cy="45%"
+        outerRadius="55%"
+        label={(p: any) =>
+          `${p.name ?? ''} ${p.value ?? 0}%`
+        }
+        labelLine={{ stroke: '#D1D5DB' }}
+      >
+        {subjectData.map((_, i) => (
+          <Cell
+            key={i}
+            fill={PIE_COLORS[i % PIE_COLORS.length]}
+          />
+        ))}
+      </Pie>
 
-                            <Tooltip
-                              formatter={(v: unknown) => [
-                                `${v ?? 0}%`,
-                                'Avg %',
-                              ]}
-                              contentStyle={{
-                                borderRadius: 12,
-                                border: '1px solid rgba(255,255,255,0.1)',
-                                background: '#1e293b',
-                                color: '#f1f5f9',
-                                fontSize: 12,
-                                fontWeight: 600,
-                              }}
-                            />
+      <Tooltip
+        formatter={(v: unknown) => [
+          `${v ?? 0}%`,
+          'Avg %',
+        ]}
+        contentStyle={{
+          borderRadius: 12,
+          border: '1px solid rgba(255,255,255,0.1)',
+          background: '#1e293b',
+          color: '#f1f5f9',
+          fontSize: 12,
+          fontWeight: 600,
+        }}
+      />
 
-                            <Legend
-                              iconType="circle"
-                              iconSize={8}
-                              wrapperStyle={{
-                                fontSize: 11,
-                                fontWeight: 600,
-                                color: '#94A3B8',
-                              }}
-                            />
-                          </PieChart>
-                        </ResponsiveContainer>
+      <Legend
+        iconType="circle"
+        iconSize={8}
+        wrapperStyle={{
+          fontSize: 11,
+          fontWeight: 600,
+          color: '#94A3B8',
+        }}
+      />
+    </PieChart>
+  </ResponsiveContainer>
+
                       </div>
                     ) : (
                       <div className="h-60 flex items-center justify-center text-slate-400 text-sm font-semibold">
