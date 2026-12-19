@@ -800,7 +800,7 @@ export default function AssessmentsPage() {
                     {subjectData.length > 0 ? (
                       <div style={{ height: 240 }}>
                         <ResponsiveContainer width="100%" height="100%">
-                          <PieChart>
+                          <PieChart margin={{ top: 10, right: 25, bottom: 10, left: 25 }}>
                             <Pie
                               data={subjectData.map((item, index) => ({
                                 ...item,
@@ -812,7 +812,7 @@ export default function AssessmentsPage() {
                               nameKey="subject"
                               cx="50%"
                               cy="50%"
-                              outerRadius={80}
+                              outerRadius={65}
                               // eslint-disable-next-line @typescript-eslint/no-explicit-any
                               label={((p: any) =>
                                 `${p.name ?? ''} ${p.value ?? 0}%`) as any}
