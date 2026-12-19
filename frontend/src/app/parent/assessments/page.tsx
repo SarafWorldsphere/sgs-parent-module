@@ -895,7 +895,7 @@ const subjectData = useMemo(() => {
                       {a.is_absent ? (
   <div className="w-14 h-14 rounded-full border-2 border-red-400 flex items-center justify-center shrink-0">
     <span className="text-[9px] font-black text-red-400">
-      {assessmentTexts[53]}
+      {assessmentTexts[56]}
     </span>
   </div>
 ) : (
@@ -935,10 +935,24 @@ const subjectData = useMemo(() => {
 
                           {/* Teacher + Date */}
 
+                          <div className="flex flex-wrap items-center gap-2 mb-3">
+                            <p className="text-xs font-bold text-slate-400">
+                              👤 {dispTeachers[idx] ?? a.teacher_name}
+                            </p>
+
+                            <span className="text-slate-600">·</span>
+
+                            <p className="text-xs font-bold text-slate-400">
+                              {a.assessment_date}
+                            </p>
+                          </div>
+
+                          {/* Marks row */}
+
                      <div className="flex items-center justify-between gap-2">
   {a.is_absent ? (
     <span className="text-xs font-black px-3 py-1.5 rounded-lg bg-red-500/10 text-red-400 border border-red-400/30">
-      {assessmentTexts[53]}
+      {assessmentTexts[56]}
     </span>
   ) : (
     <>
@@ -1062,29 +1076,37 @@ const subjectData = useMemo(() => {
                       border: `1px solid ${c.border}`,
                     }}
                   >
-                    <CircularProgress
-                      pct={modalData.percentage}
-                      colorHex={c.hex}
-                    />
+                    {modalData.is_absent ? (
+                      <span className="text-sm font-black px-3 py-1.5 rounded-lg bg-red-500/10 text-red-400 border border-red-400/30">
+                        {assessmentTexts[56]}
+                      </span>
+                    ) : (
+                      <>
+                        <CircularProgress
+                          pct={modalData.percentage}
+                          colorHex={c.hex}
+                        />
 
-                    <div>
-                      <p
-                        className="text-xs font-black uppercase tracking-wider"
-                        style={{ color: c.hex }}
-                      >
-                        {dM[5] ?? modalData.performance_badge}
-                      </p>
+                        <div>
+                          <p
+                            className="text-xs font-black uppercase tracking-wider"
+                            style={{ color: c.hex }}
+                          >
+                            {dM[5] ?? modalData.performance_badge}
+                          </p>
 
-                      <p
-                        className="text-sm font-bold mt-1"
-                        style={{ color: c.text }}
-                      >
-                        {modalData.marks_obtained}{' '}
-                        {assessmentTexts[44]}{' '}
-                        {modalData.max_marks}{' '}
-                        {assessmentTexts[45]}
-                      </p>
-                    </div>
+                          <p
+                            className="text-sm font-bold mt-1"
+                            style={{ color: c.text }}
+                          >
+                            {modalData.marks_obtained}{' '}
+                            {assessmentTexts[44]}{' '}
+                            {modalData.max_marks}{' '}
+                            {assessmentTexts[45]}
+                          </p>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Assessment details grid */}

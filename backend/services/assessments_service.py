@@ -81,7 +81,7 @@ def _get_exam_type(title, a_type) -> str:
 
 def _fetch_rows(db: Session, student_id: int):
     """
-    Single JOIN query — returns all non-absent assessment results
+    Single JOIN query — returns all assessment results (absent included)
     for the student, ordered newest-first.
 
     Assessment.subject is selected directly because chapter_id
@@ -123,11 +123,8 @@ def _fetch_rows(db: Session, student_id: int):
 
 
 def get_history(db: Session, student_id: int) -> list:
+    # Absent results are kept so the parent sees "Absent" for the test.
     rows = _fetch_rows(db, student_id)
-    rows = [
-    row for row in rows
-    if row[0].is_absent is not True
-]
 
     logger.info(
         "[assessments] history student_id=%s rows=%d",
@@ -202,7 +199,8 @@ def get_history(db: Session, student_id: int) -> list:
 
 
 def get_analytics(db: Session, student_id: int) -> dict:
-    rows = _fetch_rows(db, student_id)
+    # Absent results have no marks, so they stay out of averages and charts.
+    rows = [r for r in _fetch_rows(db, student_id) if not r[0].is_absent]
 
     if not rows:
         return {

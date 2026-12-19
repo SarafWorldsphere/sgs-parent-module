@@ -459,6 +459,7 @@ class AssessmentResultSchema(BaseModel):
     max_marks:         float
     percentage:        float
     performance_badge: str   # Excellent | Good | Average | Needs Improvement
+    is_absent:         bool = False
 
 
 class AssessmentTrendPoint(BaseModel):
