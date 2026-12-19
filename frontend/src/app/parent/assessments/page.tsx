@@ -30,6 +30,7 @@ type Assessment = {
   max_marks: number;
   percentage: number;
   performance_badge: string;
+  is_absent?: boolean;
 };
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -249,6 +250,7 @@ export default function AssessmentsPage() {
       'AI Performance Summary',
       'Generate AI Summary',
       'AI Insight',
+      'Absent',
     ],
     language
   );
@@ -312,6 +314,10 @@ export default function AssessmentsPage() {
       return true;
     });
   }, [assessments, subjectFilter, examFilter, assessmentTypeFilter]);
+const scoredFiltered = useMemo(
+  () => filtered.filter(a => a.is_absent !== true),
+  [filtered]
+);
 
   const [modalData, setModalData] = useState<Assessment | null>(null);
 
@@ -510,53 +516,52 @@ export default function AssessmentsPage() {
 
   // ── Summary cards ─────────────────────────────────────────────────────────
 
-  const stats = useMemo(() => {
-    if (!filtered.length) {
-      return {
-        total: 0,
-        avg: 0,
-        highest: 0,
-        lowest: 0,
-      };
-    }
-
-    const pcts = filtered.map(a => a.percentage);
-
+const stats = useMemo(() => {
+  if (!scoredFiltered.length) {
     return {
-      total: filtered.length,
-      avg: pcts.reduce((s, v) => s + v, 0) / pcts.length,
-      highest: Math.max(...pcts),
-      lowest: Math.min(...pcts),
+      total: 0,
+      avg: 0,
+      highest: 0,
+      lowest: 0,
     };
-  }, [filtered]);
+  }
+
+  const pcts = scoredFiltered.map(a => a.percentage);
+
+  return {
+    total: scoredFiltered.length,
+    avg: pcts.reduce((s, v) => s + v, 0) / pcts.length,
+    highest: Math.max(...pcts),
+    lowest: Math.min(...pcts),
+  };
+}, [scoredFiltered]);
 
   // ── Chart data ────────────────────────────────────────────────────────────
 
-  const trendData = useMemo(
+    const trendData = useMemo(
     () =>
-      [...filtered]
-        .sort((a, b) => a.date_iso.localeCompare(b.date_iso))
-        .map(a => ({
-          label: a.assessment_date,
-          percentage: a.percentage,
-        })),
-    [filtered]
+      [...scoredFiltered]
+      . sort((a, b) => a.date_iso.localeCompare(b.date_iso))
+      .map(a => ({
+        label: a.assessment_date,
+        percentage: a.percentage,
+      })),
+    [scoredFiltered]
   );
+const subjectData = useMemo(() => {
+  const map: Record<string, number[]> = {};
 
-  const subjectData = useMemo(() => {
-    const map: Record<string, number[]> = {};
+  for (const a of scoredFiltered) {
+    (map[a.subject] = map[a.subject] ?? []).push(a.percentage);
+  }
 
-    for (const a of filtered) {
-      (map[a.subject] = map[a.subject] ?? []).push(a.percentage);
-    }
-
-    return Object.entries(map).map(([subject, vals]) => ({
-      subject,
-      avg_percentage: Math.round(
-        vals.reduce((s, v) => s + v, 0) / vals.length
-      ),
-    }));
-  }, [filtered]);
+  return Object.entries(map).map(([subject, vals]) => ({
+    subject,
+    avg_percentage: Math.round(
+      vals.reduce((s, v) => s + v, 0) / vals.length
+    ),
+  }));
+}, [scoredFiltered]);
 
   const chartSubjectTexts = useMemo(
     () => subjectData.map(item => item.subject),
@@ -702,7 +707,7 @@ export default function AssessmentsPage() {
 
               {/* ── CHARTS ──────────────────────────────────────────────── */}
 
-              {filtered.length > 0 && (
+              {scoredFiltered.length > 0 && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
                   {/* Chart 1 — Performance Trend */}
@@ -887,11 +892,18 @@ export default function AssessmentsPage() {
                         key={a.result_id}
                         className="bg-white/5 rounded-2xl border border-white/10 p-5 hover:bg-white/10 transition-all flex items-start gap-4"
                       >
-                        <CircularProgress
-                          pct={a.percentage}
-                          colorHex={c.hex}
-                        />
-
+                      {a.is_absent ? (
+  <div className="w-14 h-14 rounded-full border-2 border-red-400 flex items-center justify-center shrink-0">
+    <span className="text-[9px] font-black text-red-400">
+      {assessmentTexts[53]}
+    </span>
+  </div>
+) : (
+  <CircularProgress
+    pct={a.percentage}
+    colorHex={c.hex}
+  />
+)}
                         <div className="flex-1 min-w-0">
 
                           {/* Subject + type */}
@@ -923,37 +935,30 @@ export default function AssessmentsPage() {
 
                           {/* Teacher + Date */}
 
-                          <div className="flex flex-wrap items-center gap-2 mb-3">
-                            <p className="text-xs font-bold text-slate-400">
-                              👤 {dispTeachers[idx] ?? a.teacher_name}
-                            </p>
+                     <div className="flex items-center justify-between gap-2">
+  {a.is_absent ? (
+    <span className="text-xs font-black px-3 py-1.5 rounded-lg bg-red-500/10 text-red-400 border border-red-400/30">
+      {assessmentTexts[53]}
+    </span>
+  ) : (
+    <>
+      <span
+        className="text-[10px] font-black px-2 py-1 rounded-lg"
+        style={{
+          background: c.bg,
+          color: c.text,
+          border: `1px solid ${c.border}`,
+        }}
+      >
+        {dispBadges[idx] ?? a.performance_badge}
+      </span>
 
-                            <span className="text-slate-600">·</span>
-
-                            <p className="text-xs font-bold text-slate-400">
-                              {a.assessment_date}
-                            </p>
-                          </div>
-
-                          {/* Marks row */}
-
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className="text-[10px] font-black px-2 py-1 rounded-lg"
-                              style={{
-                                background: c.bg,
-                                color: c.text,
-                                border: `1px solid ${c.border}`,
-                              }}
-                            >
-                              {dispBadges[idx] ?? a.performance_badge}
-                            </span>
-
-                            <span className="text-xs font-bold text-slate-400 bg-white/10 px-2 py-0.5 rounded-md shrink-0">
-                              {a.marks_obtained} / {a.max_marks}
-                            </span>
-                          </div>
-
+      <span className="text-xs font-bold text-slate-400 bg-white/10 px-2 py-0.5 rounded-md shrink-0">
+        {a.marks_obtained} / {a.max_marks}
+      </span>
+    </>
+  )}
+</div>
                           {/* View Details */}
 
                           <button
