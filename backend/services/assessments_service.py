@@ -117,7 +117,6 @@ def _fetch_rows(db: Session, student_id: int):
             Assessment.teacher_id == TeacherMaster.teacher_id,
         )
         .filter(AssessmentResult.student_id == student_id)
-        .filter(AssessmentResult.is_absent.isnot(True))
         .order_by(Assessment.assessment_date.desc())
         .all()
     )
@@ -125,6 +124,10 @@ def _fetch_rows(db: Session, student_id: int):
 
 def get_history(db: Session, student_id: int) -> list:
     rows = _fetch_rows(db, student_id)
+    rows = [
+    row for row in rows
+    if row[0].is_absent is not True
+]
 
     logger.info(
         "[assessments] history student_id=%s rows=%d",
@@ -177,6 +180,7 @@ def get_history(db: Session, student_id: int) -> list:
 
             "assessment_date": _fmt_date(a_date),
             "date_iso": _iso_date(a_date),
+            "is_absent": bool(ar.is_absent),
 
             "marks_obtained": (
                 float(ar.marks_obtained)
