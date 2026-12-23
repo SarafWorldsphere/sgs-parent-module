@@ -6,40 +6,176 @@
 //   useTTS           – AI text-to-speech hook (Google TTS via /parent/speak endpoint)
 //   useTranslation   – convenience hook: manages translated-text state + loading flag
 
+
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { translateText } from './api';
+import { translateBatchTexts } from './api';
 import { speakWithAI } from './aiService';
+import { isContentTranslateLocale, SPEECH_LANG_MAP as LOCALE_SPEECH_MAP } from '@/i18n/locales';
 
-// ── Language codes ────────────────────────────────────────────────────────
+// ── Supported speech languages ─────────────────────────────────────────
 
-export const SPEECH_LANG_MAP: Record<string, string> = {
-  en: 'en-IN',
-  hi: 'hi-IN',
-  te: 'te-IN',
-  or: 'or-IN',
-};
+export const SPEECH_LANG_MAP: Record<string, string> = LOCALE_SPEECH_MAP;
 
-// ── Translation cache (module-level, shared across all components) ────────
+// ── Shared translation cache and batch scheduler ────────────────────────
 
 const _cache = new Map<string, string>();
+const _pending = new Map<string, Promise<string>>();
 
-export async function translateCached(text: string, lang: string): Promise<string> {
-  if (!text || !text.trim() || lang === 'en') return text;
-  const key = `${lang}\x00${text}`;
-  if (_cache.has(key)) return _cache.get(key)!;
+type QueuedTranslation = {
+  text: string;
+  promise: Promise<string>;
+  resolve: (value: string) => void;
+  reject: (reason: unknown) => void;
+};
+
+type LanguageQueue = {
+  items: Map<string, QueuedTranslation>;
+  timer: ReturnType<typeof setTimeout> | null;
+  flushing: boolean;
+};
+
+const _queues = new Map<string, LanguageQueue>();
+
+const BATCH_WINDOW_MS = 30;
+
+function getLanguageQueue(lang: string): LanguageQueue {
+  let queue = _queues.get(lang);
+
+  if (!queue) {
+    queue = {
+      items: new Map(),
+      timer: null,
+      flushing: false,
+    };
+
+    _queues.set(lang, queue);
+  }
+
+  return queue;
+}
+
+function scheduleFlush(lang: string, delay = BATCH_WINDOW_MS) {
+  const queue = getLanguageQueue(lang);
+
+  if (queue.timer !== null || queue.items.size === 0) return;
+
+  queue.timer = setTimeout(() => {
+    queue.timer = null;
+    void flushTranslationQueue(lang);
+  }, delay);
+}
+
+async function flushTranslationQueue(lang: string): Promise<void> {
+  const queue = getLanguageQueue(lang);
+
+  if (queue.flushing || queue.items.size === 0) return;
+
+  queue.flushing = true;
+
+  const batch = Array.from(queue.items.values());
+  queue.items.clear();
+
   try {
-    const result = await translateText(text, lang);
-    const translated = result?.translated_text || text;
-    _cache.set(key, translated);
-    return translated;
-  } catch {
-    return text; // graceful fallback — original text if API fails
+    const translations = await translateBatchTexts(
+      batch.map(item => item.text),
+      lang
+    );
+
+    batch.forEach((item, index) => {
+      const translated = translations[index];
+
+      if (!translated?.trim()) {
+        throw new Error('Empty translation received.');
+      }
+
+      const key = `${lang}\x00${item.text}`;
+
+      _cache.set(key, translated);
+      _pending.delete(key);
+
+      item.resolve(translated);
+    });
+  } catch (error) {
+    batch.forEach(item => {
+      const key = `${lang}\x00${item.text}`;
+
+      _pending.delete(key);
+      item.reject(error);
+    });
+  } finally {
+    queue.flushing = false;
+
+    if (queue.items.size > 0) {
+      scheduleFlush(lang, 0);
+    }
   }
 }
 
-export async function translateBatch(texts: string[], lang: string): Promise<string[]> {
+// ── Single-text translation with shared batching ───────────────────────
+
+export function translateCached(
+  text: string,
+  lang: string
+): Promise<string> {
+  if (!text?.trim() || lang === 'en') {
+    return Promise.resolve(text);
+  }
+
+  if (!isContentTranslateLocale(lang)) {
+    return Promise.reject(
+      new Error(`Unsupported language: ${lang}`)
+    );
+  }
+
+  const key = `${lang}\x00${text}`;
+
+  if (_cache.has(key)) {
+    return Promise.resolve(_cache.get(key)!);
+  }
+
+  const existing = _pending.get(key);
+
+  if (existing) return existing;
+
+  const queue = getLanguageQueue(lang);
+
+  let resolvePromise!: (value: string) => void;
+  let rejectPromise!: (reason: unknown) => void;
+
+  const promise = new Promise<string>((resolve, reject) => {
+    resolvePromise = resolve;
+    rejectPromise = reject;
+  });
+
+  _pending.set(key, promise);
+
+  queue.items.set(text, {
+    text,
+    promise,
+    resolve: resolvePromise,
+    reject: rejectPromise,
+  });
+
+  scheduleFlush(lang);
+
+  return promise;
+}
+
+// ── Multiple texts: shared batch translation ───────────────────────────
+
+export async function translateBatch(
+  texts: string[],
+  lang: string
+): Promise<string[]> {
   if (lang === 'en') return texts;
-  return Promise.all(texts.map(t => translateCached(t, lang)));
+
+  if (!isContentTranslateLocale(lang)) {
+    throw new Error(`Unsupported language: ${lang}`);
+  }
+
+  return Promise.all(
+    texts.map(text => translateCached(text, lang))
+  );
 }
 
 // ── useTranslation — single-source-of-truth translation hook ─────────────
@@ -51,16 +187,31 @@ export async function translateBatch(texts: string[], lang: string): Promise<str
 //   displayed  – array of currently shown strings (raw until translation arrives)
 //   translating – true while an async batch translation is in flight
 
+
+function publishTranslationStatus(unavailable: boolean) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('sgs:translation-status', {
+        detail: { unavailable },
+      })
+    );
+  }
+}
+
+// ── useTranslation ──────────────────────────────────────────────────────
+
 export function useTranslation(texts: string[], language: string) {
-  const [displayed,   setDisplayed]   = useState<string[]>(texts);
+  const [displayed, setDisplayed] = useState<string[]>(texts);
   const [translating, setTranslating] = useState(false);
+  const [translationError, setTranslationError] = useState(false);
 
   useEffect(() => {
-    // Immediately show raw text so stale translations never linger
     setDisplayed(texts);
+    setTranslationError(false);
 
     if (language === 'en' || texts.length === 0) {
       setTranslating(false);
+      publishTranslationStatus(false);
       return;
     }
 
@@ -69,80 +220,101 @@ export function useTranslation(texts: string[], language: string) {
 
     translateBatch(texts, language)
       .then(results => {
-        if (live) {
-          setDisplayed(results);
-          setTranslating(false);
-        }
+        if (!live) return;
+
+        setDisplayed(results);
+        setTranslating(false);
+        setTranslationError(false);
+        publishTranslationStatus(false);
       })
-      .catch(() => {
-        // On error keep raw originals; already set above
-        if (live) setTranslating(false);
+      .catch(error => {
+        console.error('[Translation] Batch failed:', error);
+
+        if (!live) return;
+
+        setTranslating(false);
+        setTranslationError(true);
+        publishTranslationStatus(true);
       });
 
-    return () => { live = false; };
-    // texts identity changes when the source array ref changes — that's
-    // intentional: callers should memoize if they want deduplication.
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [texts.join('\x00'), language]);
 
-  return { displayed, translating };
+  return { displayed, translating, translationError };
 }
 
-// ── useTranslatedText — single-string translation, no English flash ───────
-// Wraps translateCached for one piece of text (e.g. AI insight response).
-// Holds `displayed` as null while the translation is in-flight so callers
-// can keep a loading state rather than briefly showing raw English.
-//
-// Two-cache model:
-//   AI cache (aiService.ts)        — stores original English AI response
-//   Translation cache (translateCached) — keyed by lang + text
-// Changing language never regenerates AI; only the translate endpoint is called.
-// Stale-request protection: `cancelled` flag set by effect cleanup discards
-// results from previous language or text changes.
+// ── useTranslatedText ───────────────────────────────────────────────────
 
 export function useTranslatedText(
   text: string | null,
   language: string,
-): { displayed: string | null; translating: boolean } {
-  const [displayed,   setDisplayed]   = useState<string | null>(null);
+): {
+  displayed: string | null;
+  translating: boolean;
+  translationError: boolean;
+} {
+  const [displayed, setDisplayed] = useState<string | null>(null);
   const [translating, setTranslating] = useState(false);
+  const [translationError, setTranslationError] = useState(false);
 
   useEffect(() => {
     if (text === null) {
       setDisplayed(null);
       setTranslating(false);
+      setTranslationError(false);
       return;
     }
+
     if (language === 'en') {
       setDisplayed(text);
       setTranslating(false);
+      setTranslationError(false);
+      publishTranslationStatus(false);
       return;
     }
+
     let cancelled = false;
-    setDisplayed(null);   // hold until translated — prevents English flash
+
+    setDisplayed(null);
     setTranslating(true);
+    setTranslationError(false);
+
     translateCached(text, language)
       .then(result => {
         if (cancelled) return;
+
         setDisplayed(result);
         setTranslating(false);
+        setTranslationError(false);
+        publishTranslationStatus(false);
       })
-      .catch(() => {
+      .catch(error => {
+        console.error('[Translation] Text translation failed:', error);
+
         if (cancelled) return;
-        setDisplayed(text); // fallback to English if translation fails
+
+        setDisplayed(text);
         setTranslating(false);
+        setTranslationError(true);
+        publishTranslationStatus(true);
       });
-    return () => { cancelled = true; };
+
+    return () => {
+      cancelled = true;
+    };
   }, [text, language]);
 
-  return { displayed, translating };
+  return { displayed, translating, translationError };
 }
 
 // ── Speech-to-text hook ───────────────────────────────────────────────────
 // Uses webkitSpeechRecognition (Chrome/Edge) with SpeechRecognition fallback.
 // `activeField` holds the key of the currently listening field (or null).
 
-export function useSpeechInput(language: string) {
+export function useSpeechInput(language: string, unsupportedMessage?: string) {
   const [activeField, setActiveField] = useState<string | null>(null);
 
   const startFor = useCallback(
@@ -151,7 +323,7 @@ export function useSpeechInput(language: string) {
         (window as any).webkitSpeechRecognition ||
         (window as any).SpeechRecognition;
       if (!SR) {
-        alert('Speech recognition is not supported in this browser. Try Chrome or Edge.');
+        alert(unsupportedMessage || 'Speech recognition is not supported in this browser. Try Chrome or Edge.');
         return;
       }
       const rec = new SR();
@@ -167,7 +339,7 @@ export function useSpeechInput(language: string) {
       rec.start();
       setActiveField(fieldKey);
     },
-    [language],
+    [language, unsupportedMessage],
   );
 
   return { activeField, startFor };

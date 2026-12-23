@@ -1,10 +1,10 @@
 """
 /auth — how the login portal hands a parent to this dashboard.
 
-  POST /auth/sso-token   login portal → us. Shared-secret protected. Email in,
+  POST /auth/sso-token   login portal -> us. Shared-secret protected. Email/phone in,
                          signed token out. The portal puts the token in the
                          redirect URL.
-  GET  /auth/me          dashboard → us. Bearer token in, parent identity out.
+  GET  /auth/me          dashboard -> us. Bearer token in, parent identity out.
                          The dashboard calls this on load to learn who it is
                          serving instead of trusting localStorage.
 """
@@ -20,23 +20,17 @@ from sqlalchemy.orm import Session
 from auth import SSO_SECRET, create_parent_token, get_current_parent
 from database import get_db
 from models import ParentMaster
+from utils import disambiguate_parents
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
 class SSOTokenRequest(BaseModel):
-    """
-    One of email or phone. The portal sends whichever the parent used to log
-    in — Google gives an email, SMS OTP gives a phone. email used to be
-    required, so every OTP login was rejected with a 422 before this endpoint
-    ran and the portal redirected to the dashboard with no token, leaving every
-    API call unauthenticated.
-    """
-
     email: Optional[str] = None
     phone: Optional[str] = None
-    role: Optional[str] = None  # sent by the portal; informational here
+    student_id: Optional[int] = None
+    role: Optional[str] = None
 
     @model_validator(mode="after")
     def _needs_one_identifier(self):
@@ -71,24 +65,36 @@ def sso_token(
 
     if payload.email:
         email = payload.email.strip().lower()
-        parent = roll.filter(func.lower(ParentMaster.email) == email).first()
+        candidates = roll.filter(func.lower(func.trim(ParentMaster.email)) == email).all()
         identifier = f"email={email}"
     else:
-        # phone is stored as ten bare digits. Strip whatever the portal sends
-        # and compare on digits only, so a +91 prefix or spaces still match.
         digits = "".join(ch for ch in (payload.phone or "") if ch.isdigit())[-10:]
         if len(digits) != 10:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Phone must contain ten digits")
-        parent = roll.filter(
+        candidates = roll.filter(
             func.right(func.regexp_replace(ParentMaster.phone, r"\D", "", "g"), 10) == digits
-        ).first()
+        ).all()
         identifier = f"phone=...{digits[-4:]}"
 
-    if not parent:
+    if not candidates:
         logger.info("[auth/sso-token] no parent for %s", identifier)
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Parent not found")
 
-    logger.info("[auth/sso-token] parent_id=%s", parent.parent_id)
+    parent = disambiguate_parents(db, candidates, payload.student_id)
+    if parent is None:
+        logger.warning(
+            "[auth/sso-token] ambiguous %s matched parent_ids=%s",
+            identifier,
+            [p.parent_id for p in candidates],
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Multiple parent accounts are registered with this phone/email. "
+                "Please log in using your unique registered email or contact school administration."
+            ),
+        )
+    logger.info("[auth/sso-token] resolved %s -> parent_id=%s", identifier, parent.parent_id)
     return SSOTokenResponse(
         access_token=create_parent_token(parent),
         parent_id=parent.parent_id,

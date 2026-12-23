@@ -5,13 +5,15 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 
 export default function AttendancePage() {
   const router = useRouter();
+  const t = useTranslations('attendance');
   useEffect(() => { router.replace('/parent/dashboard'); }, [router]);
   return (
     <div className="flex items-center justify-center min-h-screen bg-[#F9FAFB]">
-      <p className="text-gray-400 text-sm">Redirecting to dashboard…</p>
+      <p className="text-gray-400 text-sm">{t('attendanceRedirectingToDashboard')}</p>
     </div>
   );
 }

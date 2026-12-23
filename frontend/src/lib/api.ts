@@ -99,16 +99,75 @@ export const fetchNoticesHistory = async (studentId: number) => {
 //   return response.data;
 // };
 
+
 export const translateText = async (text: string, targetLang: string) => {
-  if (!text) return { translated_text: text, original_text: text };
-  if (targetLang === 'en') return { translated_text: text, original_text: text };
+  if (!text?.trim()) {
+    return { translated_text: text, original_text: text };
+  }
 
-  const result = await translateWithAI({ text, targetLang });
-  if (result.success) return result.data;
+  if (targetLang === 'en') {
+    return { translated_text: text, original_text: text };
+  }
 
-  // AI translation unavailable — return original text.
-  // translateCached will display raw text gracefully rather than crashing.
-  return { translated_text: text, original_text: text };
+  if (!['te', 'hi', 'fr', 'de'].includes(targetLang)) {
+    throw new Error(`Unsupported language: ${targetLang}`);
+  }
+
+  const response = await api.post('/translate', {
+    text,
+    target_lang: targetLang,
+  });
+
+  const translated = response.data?.translated_text;
+
+  if (!translated || !translated.trim()) {
+    throw new Error('Translation API returned an empty response');
+  }
+
+  return {
+    translated_text: translated,
+    original_text: text,
+  };
+};
+export const translateBatchTexts = async (
+  texts: string[],
+  targetLang: string
+): Promise<string[]> => {
+  if (!texts.length) return [];
+
+  if (targetLang === 'en') return texts;
+
+  if (!['te', 'hi', 'fr', 'de'].includes(targetLang)) {
+    throw new Error(`Unsupported language: ${targetLang}`);
+  }
+
+  const BATCH_SIZE = 10;
+  const allTranslations: string[] = [];
+
+  for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+    const batch = texts.slice(i, i + BATCH_SIZE);
+
+    const response = await api.post('/translate/batch', {
+      texts: batch,
+      target_lang: targetLang,
+    });
+
+    const translations = response.data?.translations;
+
+    if (
+      !Array.isArray(translations) ||
+      translations.length !== batch.length ||
+      translations.some(
+        (item: unknown) => typeof item !== 'string' || !item.trim()
+      )
+    ) {
+      throw new Error('Batch translation API returned an invalid response.');
+    }
+
+    allTranslations.push(...translations);
+  }
+
+  return allTranslations;
 };
 
 // DISABLED: requestCall — POST /request-call backend route is commented out.
@@ -204,10 +263,17 @@ export const fetchAssessmentAnalytics = async (studentId: number) => {
 };
 
 export const fetchNotifications = async (studentId: number) => {
-  try {
     const response = await api.get(`/notifications/${studentId}`);
     return response.data;
-  } catch { return []; }
+};
+
+export type ParentNotification = {
+  id: string; type: string; title: string; teacher_name: string;
+  notification_type: string; message: string; date: string; channel: string; link: string; is_read: boolean;
+};
+export const fetchNotificationHistory = async (studentId: number, offset = 0, signal?: AbortSignal): Promise<{ items: ParentNotification[]; has_more: boolean }> => {
+  const response = await api.get(`/notification-history/${studentId}`, { params: { offset, limit: 50 }, signal });
+  return response.data;
 };
 
 export const fetchUnreadCommCount = async (studentId: number): Promise<number> => {
@@ -273,6 +339,12 @@ export const createConversation = async (payload: {
   subject: string;
   category: string;
   recipient_name: string;
+  /** users_masters.user_id of the teacher written to — how the faculty side
+   *  finds this conversation. Null only when the picker could not resolve one. */
+  recipient_user_id: number | null;
+  /** teacher_master.teacher_id of the teacher picked: the reliable link,
+   *  since SGS teachers have no users_masters row. */
+  recipient_teacher_id?: string | null;
   first_message: string;
 }) => {
   const response = await api.post('/comm/conversations', payload);

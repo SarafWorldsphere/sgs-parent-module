@@ -2,7 +2,7 @@ from dotenv import load_dotenv
 import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
-from saraswati_tenant import apply_rls
+from saraswati_tenant import apply_rls, bind_rls
 
 load_dotenv()
 
@@ -16,6 +16,7 @@ engine = create_engine(
     max_overflow=10,
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+bind_rls(SessionLocal)
 
 Base = declarative_base()
 

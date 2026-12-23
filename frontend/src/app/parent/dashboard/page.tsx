@@ -8,19 +8,20 @@ import { fetchDashboardData } from '@/lib/api';
 import { useDashboard } from '@/lib/DashboardContext';
 import { useTranslation, useTranslatedText } from '@/lib/multilingual';
 import { useAIAnalytics } from '@/hooks/useAIAnalytics';
+import { useTranslations } from 'next-intl';
+import { formatDate, formatDayOfMonth, formatMonthShort, schoolHour } from '@/lib/formatDate';
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-function timeGreeting() {
-  const h = new Date().getHours();
-  return h < 12 ? 'Good Morning' : h < 17 ? 'Good Afternoon' : 'Good Evening';
-}
-
-function fmtDate(iso: string) {
-  if (!iso) return '';
-  try {
-    return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-  } catch { return iso; }
+// Clean test-data prefixes and database-style underscores for display only.
+// Original API values remain unchanged for IDs, filters, and backend operations.
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/TEST_/gi, '')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────
@@ -74,15 +75,27 @@ function EmptyState({ icon, text }: { icon: string; text: string }) {
   );
 }
 
-function AlertPill({ type, priority }: { type: string; priority?: string }) {
+function AlertPill({ type, priority, displayPriority }: { type: string; priority?: string; displayPriority?: string }) {
   const p = priority?.toUpperCase() ?? (type === 'warning' ? 'HIGH' : type === 'medium' ? 'MED' : 'LOW');
   const cls =
     p === 'HIGH'   ? 'text-red-600 bg-red-50' :
     p === 'MEDIUM' || p === 'MED' ? 'text-orange-600 bg-orange-50' :
     'text-green-700 bg-green-50';
   return (
-    <span className={`text-[10px] font-black px-2 py-0.5 rounded-md shrink-0 ${cls}`}>{p}</span>
+    <span className={`text-[10px] font-black px-2 py-0.5 rounded-md shrink-0 ${cls}`}>{displayPriority ?? p}</span>
   );
+}
+
+function localizeAlertDue(
+  due: string | undefined,
+  t: (key: string, values?: Record<string, string | number>) => string,
+): string {
+  if (!due) return '';
+  const dueIn = due.match(/^Due in (\d+) days$/i);
+  if (dueIn) return t('dashboardDueInDays', { count: Number(dueIn[1]) });
+  if (/^Due passed$/i.test(due)) return t('dashboardDuePassed');
+  if (/^Needs attention$/i.test(due)) return t('dashboardNeedsAttention');
+  return due;
 }
 
 function recIcon(type: string) {
@@ -113,8 +126,17 @@ const BAR_COLORS = [
 
 export default function ParentDashboard() {
   const { studentId, setStudentId, parentId, parentName, language, setLanguage } = useDashboard();
-  const greetName = (parentName ?? 'Parent').replace(/^TEST_/i, '');
-  const greetInitials = greetName.split(/\s+/).map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || 'P';
+  const t = useTranslations('dashboard');
+  const tCommon = useTranslations('common');
+  const greetName = cleanDisplayText(parentName ?? tCommon('parentRoleFallback')) || tCommon('parentRoleFallback');
+  const nameParts = greetName.split(/\s+/).filter(Boolean);
+  const hasTitle = /^(mr\.?|mrs\.?|ms\.?|miss|dr\.?|prof\.?|shri|smt\.?)$/i.test(nameParts[0] ?? '');
+  const greetingLabel =
+    hasTitle && nameParts.length >= 2
+      ? `${nameParts[0]} ${nameParts[nameParts.length - 1]}`
+      : greetName;
+  const greetingHour = schoolHour();
+  const greetingText = greetingHour < 12 ? t('dashboardGoodMorning') : greetingHour < 17 ? t('dashboardGoodAfternoon') : t('dashboardGoodEvening');
   const [data,      setData]      = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error,     setError]     = useState<string | null>(null);
@@ -135,11 +157,11 @@ export default function ParentDashboard() {
         console.log('[SGS] Dashboard: fetching for student_id', studentId);
         setData(await fetchDashboardData(studentId));
       }
-      catch { setError('Failed to load dashboard. Please try again.'); }
+      catch { setError(t('dashboardLoadError')); }
       finally { setIsLoading(false); }
     };
     load();
-  }, [studentId]);
+  }, [studentId, t]);
 
   // ── Extract real data ────────────────────────────────────────────────────
   const studentName    = data?.student?.full_name  ?? '';
@@ -164,23 +186,34 @@ export default function ParentDashboard() {
     ? Math.round(
         quizList.reduce((acc: number, q: any) => {
           const s = parseFloat(q.score) || 0;
-          const t = parseFloat(q.total) || 1;
-          return acc + (s / t) * 100;
+          const tot = parseFloat(q.total) || 1;
+          return acc + (s / tot) * 100;
         }, 0) / quizList.length
       )
     : null;
   const displayAvg = avgScore ?? computedAvg;
 
   // Stable source arrays — only rebuild when underlying data changes
-  const alertMsgTexts  = useMemo(() => alerts.map((a: any)   => a.message      ?? ''), [alerts]);
-  const deadTitleTexts = useMemo(() => deadlines.map((d: any) => d.title        ?? ''), [deadlines]);
-  const recMsgTexts    = useMemo(() => recs.map((r: any)      => r.message      ?? ''), [recs]);
-  const recActionTexts = useMemo(() => recs.map((r: any)      => r.action_text  ?? ''), [recs]);
+  const alertMsgTexts  = useMemo(() => alerts.map((a: any)   => cleanDisplayText(a.message)), [alerts]);
+  const alertSubjectTexts = useMemo(() => alerts.map((a: any) => cleanDisplayText(a.subject)), [alerts]);
+  const deadTitleTexts = useMemo(() => deadlines.map((d: any) => cleanDisplayText(d.title)), [deadlines]);
+  const deadlineTypeTexts = useMemo(() => deadlines.map((d: any) => cleanDisplayText(d.type)), [deadlines]);
+  const recMsgTexts    = useMemo(() => recs.map((r: any)      => cleanDisplayText(r.message)), [recs]);
+  const recActionTexts = useMemo(() => recs.map((r: any)      => cleanDisplayText(r.action_text)), [recs]);
+  const notificationTitleTexts = useMemo(() => notifications.map((n: any) => cleanDisplayText(n.title)), [notifications]);
+  const subjectNameTexts = useMemo(() => subjectPerf.map((s: any) => cleanDisplayText(s.subject)), [subjectPerf]);
 
   const { displayed: dispAlertMsgs,    translating: translatingAlerts    } = useTranslation(alertMsgTexts,  language);
+  const { displayed: dispAlertSubjects } = useTranslation(alertSubjectTexts, language);
   const { displayed: dispDeadlineTitles, translating: translatingDeadlines } = useTranslation(deadTitleTexts, language);
+  const { displayed: dispDeadlineTypes } = useTranslation(deadlineTypeTexts, language);
   const { displayed: dispRecMsgs,      translating: translatingRecs      } = useTranslation(recMsgTexts,    language);
-  const { displayed: dispRecActions }                                        = useTranslation(recActionTexts, language);
+  const { displayed: dispRecActions } = useTranslation(recActionTexts, language);
+  const { displayed: dispNotificationTitles } = useTranslation(notificationTitleTexts, language);
+  const { displayed: dispSubjectNames } = useTranslation(subjectNameTexts, language);
+  const { displayed: dispClassName } = useTranslatedText(cleanDisplayText(className), language);
+  const { displayed: dispStrongest } = useTranslatedText(cleanDisplayText(strongest ?? ''), language);
+  const { displayed: dispWeakest } = useTranslatedText(cleanDisplayText(weakest ?? ''), language);
 
   const translating = translatingAlerts || translatingDeadlines || translatingRecs || translatingInsight;
 
@@ -196,11 +229,10 @@ export default function ParentDashboard() {
           : null;
   const learningValue = combinedLearning !== null ? `${combinedLearning}%` : '—';
   const learningLabel =
-    combinedLearning === null   ? 'Tracking progress'    :
-    combinedLearning >= 80      ? 'Strong performance'   :
-    combinedLearning >= 60      ? 'Good progress'        :
-    combinedLearning >= 40      ? 'Needs improvement'    : 'Needs attention';
-
+    combinedLearning === null   ? t('dashboardTrackingProgress') :
+    combinedLearning >= 80      ? t('dashboardStrongPerformance') :
+    combinedLearning >= 60      ? t('dashboardGoodProgress') :
+    combinedLearning >= 40      ? t('dashboardNeedsImprovement') : t('dashboardNeedsAttention');
   const actionRequiredCount = data?.action_required_count ?? (alerts.filter((a: any) => a.priority === 'HIGH').length);
 
   return (
@@ -223,20 +255,32 @@ export default function ParentDashboard() {
             <div className="bg-red-500/10 text-red-400 p-6 rounded-xl text-center border border-red-500/20">{error}</div>
           ) : (
             <>
-              {/* ── Greeting ── */}
-              <div className="bg-white/5 rounded-2xl border border-white/10 p-4 flex items-center gap-4">
-                <div className="w-12 h-12 rounded-full bg-orange-200 flex items-center justify-center text-orange-700 font-black text-base border-2 border-orange-100 shrink-0">
-                  {greetInitials}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs text-slate-400">{timeGreeting()},</p>
-                  <p className="text-lg font-black text-white leading-tight">{greetName} 👋</p>
+              {/* Greeting */}
+              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#2482e0] via-[#13b0d3] to-[#2385e6] p-6 sm:p-7 shadow-lg border border-white/15">
+                <div className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full bg-white/10" />
+                <div className="pointer-events-none absolute right-6 -bottom-14 h-36 w-36 rounded-full bg-white/10" />
+                <div className="pointer-events-none absolute left-1/2 top-3 h-12 w-12 rounded-full bg-white/10" />
+
+                <div className="relative z-10 flex flex-col gap-2.5">
+                  <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-white/20 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                    {t('dashboardAiBadge')}
+                  </span>
+
+                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight">
+                    {greetingText} {greetingLabel} &#128075;
+                  </h1>
+
+                  <p className="text-sm sm:text-base text-white/95 font-medium max-w-2xl leading-relaxed">
+                    {t('dashboardSubtitle')}
+                  </p>
+
                   {studentName && (
-                    <p className="text-xs text-slate-400 mt-0.5 truncate">
-                      Viewing <span className="font-semibold text-slate-300">{studentName}</span> Dashboard
+                    <p className="text-xs sm:text-sm text-white/90 pt-0.5 truncate">
+                      {t('dashboardViewingChild')} <span className="font-bold text-white"> {cleanDisplayText(studentName)}</span> {t('dashboardViewingSuffix')}
                       {className && (
-                        <span className="text-slate-500">
-                          {' '}· Class {className}{section ? ` – ${section}` : ''}
+                        <span className="text-white/85">
+                          {' '}&#183;  {t('dashboardClassLabel')} {dispClassName ?? cleanDisplayText(className)}{section ? ` – ${cleanDisplayText(section)}` : ''}
                         </span>
                       )}
                     </p>
@@ -248,33 +292,33 @@ export default function ParentDashboard() {
               {translating && (
                 <div className="flex items-center gap-2 text-[11px] text-orange-500 font-semibold px-1">
                   <span className="w-3 h-3 rounded-full border-2 border-orange-400 border-t-transparent animate-spin inline-block" />
-                  Translating content…
+                  {t('dashboardTranslatingContent')}
                 </div>
               )}
 
               {/* ── Row 1: Quick Stats ── */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <StatCard
-                  icon="📈" label="Learning Progress" value={learningValue}
+                  icon="📈" label={t('dashboardLearningProgress')} value={learningValue}
                   sub={learningLabel} iconBg="bg-purple-50"
                 />
                 <StatCard
-                  icon="📋" label="Pending Tasks" value={pendingCount}
-                  sub={pendingCount === 0 ? 'All caught up' : 'Assignments due'}
+                  icon="📋" label={t('dashboardPendingTasks')} value={pendingCount}
+                  sub={pendingCount === 0 ? t('dashboardAllCaughtUp') : t('dashboardAssignmentsDue')}
                   href="/parent/assignments" iconBg="bg-blue-50"
                 />
                 <StatCard
-                  icon="🔔" label="Notices" value={noticesCount}
-                  sub={noticesCount === 0 ? 'Nothing new' : 'New notices posted'}
+                  icon="🔔" label={t('dashboardNoticesStat')} value={noticesCount}
+                  sub={noticesCount === 0 ? t('dashboardNothingNew') : t('dashboardNewNotices')}
                   href="/parent/notices" iconBg="bg-yellow-50"
                 />
                 <StatCard
-                  icon="📊" label="Quiz Avg"
+                  icon="📊" label={t('dashboardQuizAvg')}
                   value={displayAvg !== null ? `${displayAvg}%` : '—'}
                   sub={
-                    displayAvg === null   ? 'No quizzes yet'   :
-                    displayAvg >= 70      ? 'Good performance'  :
-                    displayAvg >= 50      ? 'Average'           : 'Needs attention'
+                    displayAvg === null   ? t('dashboardNoQuizzes')   :
+                    displayAvg >= 70      ? t('dashboardGoodQuizPerformance')  :
+                    displayAvg >= 50      ? t('dashboardAverageQuizScore')           : t('dashboardNeedsAttention')
                   }
                   href="/parent/quiz" iconBg="bg-green-50"
                 />
@@ -284,11 +328,11 @@ export default function ParentDashboard() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
                 <SectionCard
-                  title={actionRequiredCount > 0 ? `Action Required (${actionRequiredCount})` : 'Action Required'}
-                  action={alerts.length > 0 ? { label: 'All Assignments →', href: '/parent/assignments' } : undefined}
+                  title={`${t('dashboardActionRequired')}${actionRequiredCount > 0 ? ` (${actionRequiredCount})` : ''}`}
+                  action={alerts.length > 0 ? { label: t('dashboardAllAssignmentsLink'), href: '/parent/assignments' } : undefined}
                 >
                   {alerts.length === 0 ? (
-                    <EmptyState icon="✅" text="Nothing urgent right now." />
+                    <EmptyState icon="✅" text={t('dashboardNothingUrgent')} />
                   ) : (
                     <div className="space-y-2">
                       {alerts.slice(0, 5).map((a: any, i: number) => (
@@ -296,17 +340,17 @@ export default function ParentDashboard() {
                           key={i}
                           className="flex items-center gap-2.5 p-2.5 rounded-xl hover:bg-white/10 border border-transparent hover:border-white/10 transition-all"
                         >
-                          <AlertPill type={a.type} priority={a.priority} />
+                          <AlertPill type={a.type} priority={a.priority} displayPriority={a.priority?.toUpperCase() === 'HIGH' ? t('dashboardPriorityHigh') : a.priority?.toUpperCase() === 'MED' || a.priority?.toUpperCase() === 'MEDIUM' ? t('dashboardPriorityMed') : t('dashboardPriorityLow')} />
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium text-white truncate">
-                              {dispAlertMsgs[i] ?? a.message}
+                              {dispAlertMsgs[i] ?? cleanDisplayText(a.message)}
                             </p>
                             {a.subject && (
-                              <p className="text-[11px] text-slate-400 truncate">{a.subject}</p>
+                              <p className="text-[11px] text-slate-400 truncate">{dispAlertSubjects[i] ?? cleanDisplayText(a.subject)}</p>
                             )}
                           </div>
                           {a.due && (
-                            <span className="text-[11px] text-slate-400 shrink-0">{a.due}</span>
+                            <span className="text-[11px] text-slate-400 shrink-0">{localizeAlertDue(a.due, t)}</span>
                           )}
                         </div>
                       ))}
@@ -314,15 +358,15 @@ export default function ParentDashboard() {
                   )}
                 </SectionCard>
 
-                <SectionCard title="Upcoming Deadlines">
+                <SectionCard title={t('dashboardUpcomingDeadlines')}>
                   {deadlines.length === 0 ? (
-                    <EmptyState icon="🎉" text="No upcoming deadlines." />
+                    <EmptyState icon="🎉" text={t('dashboardNoDeadlines')} />
                   ) : (
                     <div className="space-y-2">
                       {deadlines.slice(0, 4).map((d: any, i: number) => {
                         const dateObj = d.due_date ? new Date(d.due_date) : null;
-                        const mon     = dateObj?.toLocaleDateString('en-IN', { month: 'short' }).toUpperCase() ?? '';
-                        const day     = dateObj?.getDate() ?? '';
+                        const mon     = dateObj ? formatMonthShort(dateObj, language).toUpperCase() : '';
+                        const day     = dateObj ? formatDayOfMonth(dateObj, language) : '';
                         const urgent  = d.days_left <= 2;
                         const warn    = d.days_left <= 5;
                         return (
@@ -336,12 +380,12 @@ export default function ParentDashboard() {
                             </div>
                             <div className="flex-1 min-w-0">
                               <p className="text-sm font-semibold text-white truncate">
-                                {dispDeadlineTitles[i] ?? d.title}
+                                {dispDeadlineTitles[i] ?? cleanDisplayText(d.title)}
                               </p>
-                              <p className="text-[11px] text-slate-400 truncate">{d.type}</p>
+                              <p className="text-[11px] text-slate-400 truncate">{dispDeadlineTypes[i] ?? cleanDisplayText(d.type)}</p>
                             </div>
                             <span className={`text-[11px] font-bold shrink-0 ${urgent ? 'text-red-500' : warn ? 'text-orange-500' : 'text-slate-400'}`}>
-                              {d.days_left === 0 ? 'Today' : `${d.days_left}d`}
+                              {d.days_left === 0 ? t('dashboardDeadlineToday') : t('dashboardDeadlineDaysLeft', { count: d.days_left })}
                             </span>
                           </div>
                         );
@@ -355,25 +399,25 @@ export default function ParentDashboard() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
                 <SectionCard
-                  title="Performance Summary"
-                  action={{ label: 'View Quizzes →', href: '/parent/quiz' }}
+                  title={t('dashboardPerformanceSummary')}
+                  action={{ label: t('dashboardViewQuizzes'), href: '/parent/quiz' }}
                 >
                   {!strongest ? (
-                    <EmptyState icon="📘" text="No quiz data available yet." />
+                    <EmptyState icon="📘" text={t('dashboardNoQuizData')} />
                   ) : (
                     <>
                       <div className="flex gap-2 mb-3 flex-wrap">
                         <div className="flex-1 min-w-[80px] bg-green-50 rounded-xl p-2.5 text-center">
-                          <p className="text-[10px] text-gray-400 font-semibold">Strongest</p>
-                          <p className="text-xs font-black text-green-700 mt-0.5 truncate">{strongest}</p>
+                          <p className="text-[10px] text-gray-400 font-semibold">{t('dashboardStrongestSubject')}</p>
+                          <p className="text-xs font-black text-green-700 mt-0.5 truncate">{dispStrongest ?? cleanDisplayText(strongest)}</p>
                         </div>
                         <div className="flex-1 min-w-[80px] bg-red-50 rounded-xl p-2.5 text-center">
-                          <p className="text-[10px] text-gray-400 font-semibold">Needs Work</p>
-                          <p className="text-xs font-black text-red-600 mt-0.5 truncate">{weakest}</p>
+                          <p className="text-[10px] text-gray-400 font-semibold">{t('dashboardNeedsWorkSubject')}</p>
+                          <p className="text-xs font-black text-red-600 mt-0.5 truncate">{dispWeakest ?? cleanDisplayText(weakest)}</p>
                         </div>
                         {displayAvg !== null && (
                           <div className="flex-1 min-w-[80px] bg-blue-50 rounded-xl p-2.5 text-center">
-                            <p className="text-[10px] text-gray-400 font-semibold">Avg Score</p>
+                            <p className="text-[10px] text-gray-400 font-semibold">{t('dashboardAvgScore')}</p>
                             <p className="text-xs font-black text-blue-700 mt-0.5">{displayAvg}%</p>
                           </div>
                         )}
@@ -383,7 +427,7 @@ export default function ParentDashboard() {
                         <div className="space-y-2">
                           {subjectPerf.slice(0, 5).map((s: any, i: number) => (
                             <div key={i} className="flex items-center gap-2">
-                              <span className="text-xs text-slate-400 w-24 shrink-0 truncate">{s.subject}</span>
+                              <span className="text-xs text-slate-400 w-24 shrink-0 truncate">{dispSubjectNames[i] ?? cleanDisplayText(s.subject)}</span>
                               <div className="flex-1 h-2 bg-white/10 rounded-full overflow-hidden">
                                 <div
                                   className={`h-full rounded-full ${BAR_COLORS[i % BAR_COLORS.length]}`}
@@ -398,16 +442,16 @@ export default function ParentDashboard() {
                         </div>
                       ) : (
                         <p className="text-xs text-slate-400 text-center py-2">
-                          Subject breakdown unavailable.
+                          {t('dashboardSubjectBreakdownUnavailable')}
                         </p>
                       )}
                     </>
                   )}
                 </SectionCard>
 
-                <SectionCard title="💡 Recommendations">
+                <SectionCard title={`💡 ${t('dashboardRecommendations')}`}>
                   {recs.length === 0 ? (
-                    <EmptyState icon="🌟" text="Everything looks great! Keep it up." />
+                    <EmptyState icon="🌟" text={t('dashboardEverythingGreat')} />
                   ) : (
                     <div className="space-y-2">
                       {recs.slice(0, 4).map((r: any, i: number) => (
@@ -415,10 +459,10 @@ export default function ParentDashboard() {
                           <span className="text-lg shrink-0 mt-0.5">{recIcon(r.type)}</span>
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-semibold text-white">
-                              {dispRecMsgs[i] ?? r.message}
+                              {dispRecMsgs[i] ?? cleanDisplayText(r.message)}
                             </p>
                             <p className="text-[11px] text-slate-400 mt-0.5">
-                              {dispRecActions[i] ?? r.action_text}
+                              {dispRecActions[i] ?? cleanDisplayText(r.action_text)}
                             </p>
                           </div>
                         </div>
@@ -429,24 +473,24 @@ export default function ParentDashboard() {
               </div>
 
               {/* ── Row 3b: AI Parent Insight ── */}
-              <SectionCard title="✨ AI Parent Insight">
+              <SectionCard title={`✨ ${t('dashboardAiParentInsight')}`}>
                 <AIInsightPanel
                   status={panelStatus}
                   analysis={translatedInsight}
                   errorType={errorType}
                   onGenerate={generate}
-                  buttonLabel="Generate AI Insight"
-                  insightLabel="AI Parent Insight"
+                  buttonLabel={t('dashboardGenerateAiInsight')}
+                  insightLabel={t('dashboardAiParentInsight')}
                 />
               </SectionCard>
 
               {/* ── Row 4: Recent Activity ── */}
               <SectionCard
-                title="🔔 Recent Activity"
-                action={{ label: 'View Notices →', href: '/parent/notices' }}
+                title={`🔔 ${t('dashboardRecentActivity')}`}
+                action={{ label: t('dashboardViewNotices'), href: '/parent/notices' }}
               >
                 {notifications.length === 0 ? (
-                  <EmptyState icon="📭" text="No new notifications right now." />
+                  <EmptyState icon="📭" text={t('dashboardNoNotifications')} />
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
                     {notifications.slice(0, 5).map((n: any, i: number) => {
@@ -460,8 +504,8 @@ export default function ParentDashboard() {
                           <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-lg shrink-0">
                             {ns.icon}
                           </div>
-                          <p className="text-[11px] text-slate-300 font-medium leading-tight line-clamp-2">{n.title}</p>
-                          <span className="text-[10px] text-slate-500">{fmtDate(n.date)}</span>
+                          <p className="text-[11px] text-slate-300 font-medium leading-tight line-clamp-2">{dispNotificationTitles[i] ?? cleanDisplayText(n.title)}</p>
+                          <span className="text-[10px] text-slate-500">{n.date ? formatDate(n.date, language, { day: '2-digit', month: 'short' }) : ''}</span>
                         </Link>
                       );
                     })}

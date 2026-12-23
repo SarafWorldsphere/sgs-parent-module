@@ -1,5 +1,6 @@
 'use client';
 import { MicrophoneIcon } from '@heroicons/react/24/outline';
+import { useTranslations } from 'next-intl';
 
 export default function MicBtn({
   fieldKey,
@@ -12,6 +13,7 @@ export default function MicBtn({
   onClick: () => void;
   size?: 'sm' | 'md';
 }) {
+  const t = useTranslations('speech');
   const active = activeField === fieldKey;
   const dim    = size === 'sm' ? 'w-7 h-7' : 'w-8 h-8';
   const icon   = size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4';
@@ -19,7 +21,7 @@ export default function MicBtn({
     <button
       type="button"
       onClick={onClick}
-      title={active ? 'Listening… (click to stop)' : 'Speak to fill'}
+      title={active ? t('speechListeningHint') : t('speakToFillField')}
       className={`${dim} rounded-lg flex items-center justify-center transition-all shrink-0 border ${
         active
           ? 'bg-red-50 border-red-200 text-red-500'

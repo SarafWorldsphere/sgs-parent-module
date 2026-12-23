@@ -58,8 +58,9 @@ function cacheSet<T>(key: string, data: T): void {
 const LANG_CODE_TO_NAME: Record<string, string> = {
   te: 'Telugu',
   hi: 'Hindi',
-  or: 'Odia',
   en: 'English',
+  fr: 'French',
+  de: 'German',
 };
 
 function disabled<T>(): AIServiceResult<T> {

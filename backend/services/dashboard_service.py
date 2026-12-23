@@ -24,9 +24,10 @@ from schemas import (
     WeeklyProgressSchema, ClassRankSchema, SubjectPerformanceData, NotificationSchema
 )
 from datetime import date, datetime, timedelta
+from client_config import school_today
 
 def get_dashboard_data(db: Session, student_id: int):
-    today = date.today()
+    today = school_today()
     now = datetime.utcnow()
 
     # 1. Student Info

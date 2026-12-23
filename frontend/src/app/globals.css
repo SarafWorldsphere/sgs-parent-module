@@ -22,5 +22,13 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), var(--font-noto-devanagari), var(--font-noto-telugu), Arial, Helvetica, sans-serif;
+}
+
+html[lang="hi"] body {
+  font-family: var(--font-noto-devanagari), var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+html[lang="te"] body {
+  font-family: var(--font-noto-telugu), var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }

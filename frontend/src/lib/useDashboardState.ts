@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { fetchMe, getSessionToken, setSessionToken, PARENT_NAME_KEY, SESSION_EVENT } from './api';
+import { isAppLocale, persistLocale, readStoredLocale, SUPPORTED_LOCALES, type AppLocale } from '@/i18n/locales';
 
 /**
  * Persistent dashboard state backed by localStorage.
@@ -25,6 +26,7 @@ import { fetchMe, getSessionToken, setSessionToken, PARENT_NAME_KEY, SESSION_EVE
 
 const DEMO_PARENT_ID = 10;
 const IS_DEV = process.env.NODE_ENV === 'development';
+const SUPPORTED_LANGUAGES = SUPPORTED_LOCALES;
 
 /** Pull `?token=` out of the address bar, if the login portal put one there. */
 function takeTokenFromUrl(): string | null {
@@ -61,9 +63,18 @@ export function useDashboardState() {
 
   useEffect(() => {
     const savedStudent = localStorage.getItem('sgs_student_id');
-    const savedLang    = localStorage.getItem('sgs_language');
+    const savedLang    = readStoredLocale();
     const savedName    = localStorage.getItem(PARENT_NAME_KEY);
-    if (savedLang) setLanguage(savedLang);
+   const validLang =
+    savedLang && SUPPORTED_LANGUAGES.includes(
+    savedLang as typeof SUPPORTED_LANGUAGES[number]
+    )
+    ? savedLang
+      : 'en';
+
+  setLanguage(validLang);
+  persistLocale(validLang as AppLocale);
+  document.documentElement.lang = validLang;
     if (savedName) setParentName(savedName);
 
     const handed = takeTokenFromUrl();
@@ -83,9 +94,10 @@ export function useDashboardState() {
     // no token, leave studentId at 0 so nothing is fetched — otherwise a
     // stale sgs_student_id from an earlier visit would show that child's data
     // to whoever opens the page next.
-    if (token && !handed && savedStudent) {
-      const sid = Number(savedStudent);
-      if (sid > 0) setStudentId(sid);
+    const savedParent = Number(localStorage.getItem('sgs_parent_id') || 0);
+    if (token && !handed && savedParent > 0) {
+      const scopedStudent = Number(localStorage.getItem(`sgs_student_id_${savedParent}`) || savedStudent || 0);
+      if (scopedStudent > 0) setStudentId(scopedStudent);
     }
 
     if (!token) {
@@ -105,6 +117,16 @@ export function useDashboardState() {
     fetchMe()
       .then((me) => {
         if (cancelled) return;
+        const prevParent = Number(localStorage.getItem('sgs_parent_id') || 0);
+        if (prevParent && prevParent !== me.parent_id) {
+          localStorage.removeItem('sgs_student_id');
+          setStudentId(0);
+        }
+        const scopedSid = Number(localStorage.getItem(`sgs_student_id_${me.parent_id}`) || 0);
+        if (scopedSid > 0) {
+          setStudentId(scopedSid);
+          localStorage.setItem('sgs_student_id', String(scopedSid));
+        }
         setParentId(me.parent_id);
         setParentName(me.full_name);
         localStorage.setItem('sgs_parent_id', String(me.parent_id));
@@ -130,6 +152,10 @@ export function useDashboardState() {
   const updateStudentId = (id: number) => {
     setStudentId(id);
     localStorage.setItem('sgs_student_id', id.toString());
+    const activePid = parentId || Number(localStorage.getItem('sgs_parent_id') || 0);
+    if (activePid > 0 && id > 0) {
+      localStorage.setItem(`sgs_student_id_${activePid}`, id.toString());
+    }
     console.log('[SGS] studentId updated →', id);
   };
 
@@ -140,9 +166,37 @@ export function useDashboardState() {
   };
 
   const updateLanguage = (lang: string) => {
-    setLanguage(lang);
-    localStorage.setItem('sgs_language', lang);
+  if (!isAppLocale(lang)) {
+    console.warn('[SGS] Unsupported language:', lang);
+    return;
+  }
+
+  setLanguage(lang);
+  persistLocale(lang);
+  document.documentElement.lang = lang;
+
+  window.dispatchEvent(
+    new CustomEvent('sgs:language-changed', {
+      detail: { language: lang },
+    })
+  );
+};
+useEffect(() => {
+  const handleLanguageChange = (event: Event) => {
+    const lang = (event as CustomEvent<{ language: string }>).detail?.language;
+
+    if (isAppLocale(lang)) {
+      setLanguage(lang);
+      document.documentElement.lang = lang;
+    }
   };
+
+  window.addEventListener('sgs:language-changed', handleLanguageChange);
+
+  return () => {
+    window.removeEventListener('sgs:language-changed', handleLanguageChange);
+  };
+}, []);
 
   /** Forget the session. Call on logout before redirecting to the portal. */
   const clearSession = () => {

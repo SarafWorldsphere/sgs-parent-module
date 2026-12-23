@@ -498,6 +498,7 @@ class Assessment(Base):
         server_default='test',
     )
     chapter_id      = Column(BigInteger, ForeignKey("chapter_master.chapter_id"), nullable=True)
+    subject         = Column(String(100), nullable=True)
     chapter         = Column(String(300), nullable=True)   # denormalized chapter name
     assessment_date = Column(Date, nullable=True)
     max_marks       = Column(Numeric(6, 2), nullable=True)

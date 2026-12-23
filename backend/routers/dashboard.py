@@ -1,10 +1,11 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 from database import get_db
 from typing import List, Dict, Any
 from datetime import datetime, date, timedelta
+from client_config import school_today
 from auth import get_current_parent_or_demo, verify_student_ownership
 from models import ParentMaster
 
@@ -98,11 +99,16 @@ def get_parent_children(parent_id: int, db: Session = Depends(get_db), current: 
 
     result = []
     for student, class_info in children_query:
+        raw_roll = (getattr(student, "roll_no", None) or "").strip()
+        raw_adm = (getattr(student, "admission_no", None) or "").strip()
+        effective_roll = raw_roll or raw_adm or None
         result.append(MappedChildSchema(
             student_id=student.student_id,
             full_name=student.full_name,
             class_name=class_info.class_name if class_info else "Unknown Class",
-            section=student.section or ""
+            section=student.section or "",
+            roll_no=effective_roll,
+            admission_no=raw_adm or None,
         ))
     logger.info("[parents/children] parent_id=%s → %d children found", parent_id, len(result))
     return result
@@ -127,7 +133,7 @@ def get_assignments_history(student_id: int, db: Session = Depends(get_db), curr
     .order_by(AssignmentMaster.due_date.desc()).all()
 
     assignment_list = []
-    today = date.today()
+    today = school_today()
     for assign, subject_name, chapter_name, teacher_name, submission in assignments_query:
         if submission:
             status = "Graded" if submission.marks_obtained is not None else "Submitted"
@@ -171,7 +177,7 @@ def get_assignment_analytics(student_id: int, db: Session = Depends(get_db), cur
         .outerjoin(StudentSubmission, (StudentSubmission.assignment_id == AssignmentMaster.assignment_id) & (StudentSubmission.student_id == student_id))\
         .filter(SubjectMaster.class_id == student.class_id).all()
 
-    today = date.today()
+    today = school_today()
     total = len(rows)
     submitted = sum(1 for a, s in rows if s and s.marks_obtained is None)
     graded = sum(1 for a, s in rows if s and s.marks_obtained is not None)
@@ -380,6 +386,7 @@ def get_remarks_history(student_id: int, db: Session = Depends(get_db), current:
         all_remarks.append({
             "remark_id": idx,
             "teacher_name": teacher_name or "Teacher",
+            "teacher_user_id": sub.assignment.assigned_by if getattr(sub, "assignment", None) else None,
             "subject": subject_name,
             "comment": sub.teacher_remarks.strip(),
             "date_obj": remark_date,
@@ -394,6 +401,7 @@ def get_remarks_history(student_id: int, db: Session = Depends(get_db), current:
         all_remarks.append({
             "remark_id": idx,
             "teacher_name": msg.sender_name or "Teacher",
+            "teacher_user_id": None,
             "subject": ticket.subject or "General",
             "comment": msg.message.strip(),
             "date_obj": remark_date,
@@ -419,21 +427,41 @@ def get_notices_history(student_id: int, db: Session = Depends(get_db), current:
     class_info = db.query(ClassMaster).filter(ClassMaster.class_id == student.class_id).first()
     class_name = class_info.class_name if class_info else None
 
-    notices_query = db.query(NoticeBoard, UsersMaster.full_name)\
-        .outerjoin(UsersMaster, NoticeBoard.posted_by == UsersMaster.user_id)\
-        .filter(NoticeBoard.notice_text.isnot(None))\
+    notices_query = (
+        db.query(NoticeBoard, UsersMaster.full_name)
+        .outerjoin(
+            UsersMaster,
+            NoticeBoard.posted_by == UsersMaster.user_id
+        )
+        .filter(NoticeBoard.notice_text.isnot(None))
         .filter(NoticeBoard.notice_text != '')
+        .filter(
+            or_(
+                NoticeBoard.record_status.is_(None),
+                func.lower(
+                    func.trim(NoticeBoard.record_status)
+                ) == 'active'
+            )
+        )
+    )
 
     if class_name:
         notices_query = notices_query.filter(
             or_(
-                NoticeBoard.applicable_class == class_name,
-                NoticeBoard.applicable_class == 'All',
-                NoticeBoard.applicable_class.is_(None),
+                func.lower(
+                    func.trim(NoticeBoard.applicable_class)
+                ) == func.lower(class_name.strip()),
+                func.lower(
+                    func.trim(NoticeBoard.applicable_class)
+                ) == 'all',
+                NoticeBoard.applicable_class.is_(None)
             )
         )
 
-    notices_query = notices_query.order_by(NoticeBoard.created_at.desc()).all()
+    notices_query = notices_query.order_by(
+        NoticeBoard.created_at.desc(),
+        NoticeBoard.notice_id.desc()
+    ).all()
 
     result = [
         NoticeSchema(
@@ -442,8 +470,8 @@ def get_notices_history(student_id: int, db: Session = Depends(get_db), current:
             notice_text=n.notice_text.strip(),
             notice_date=n.notice_date.strftime("%d %b %Y") if n.notice_date else (n.created_at.strftime("%d %b %Y") if n.created_at else ""),
             applicable_class=n.applicable_class or "All",
-            posted_by_name=t or "Admin"
-        ) for n, t in notices_query
+            posted_by_name=t or "Admin",
+            posted_by_user_id=n.posted_by,) for n, t in notices_query
     ]
     logger.info("[notices/history] student_id=%s class=%s → %d notices", student_id, class_name, len(result))
     return result
@@ -509,6 +537,7 @@ def get_unread_count(student_id: int, db: Session = Depends(get_db), current: Pa
         .join(SupportTicket, TicketMessage.ticket_id == SupportTicket.ticket_id)\
         .filter(
             SupportTicket.student_id == student_id,
+            SupportTicket.parent_id == current.parent_id,
             TicketMessage.sender_type == "TEACHER",
             TicketMessage.is_read == False,
         ).count()
@@ -518,59 +547,88 @@ def get_unread_count(student_id: int, db: Session = Depends(get_db), current: Pa
 @router.get("/notifications/{student_id}", response_model=List[NotificationSchema])
 def get_notifications(student_id: int, db: Session = Depends(get_db), current: ParentMaster = Depends(get_current_parent_or_demo)):
     verify_student_ownership(db, current, student_id)
-    notifications = []
-    today = date.today()
-
-    # 1. Unread Teacher messages in Communication Center
-    unread_msgs = db.query(TicketMessage, SupportTicket)\
-        .join(SupportTicket, TicketMessage.ticket_id == SupportTicket.ticket_id)\
-        .filter(
-            SupportTicket.student_id == student_id,
-            TicketMessage.sender_type == "TEACHER",
-            TicketMessage.is_read == False,
-        ).order_by(TicketMessage.created_at.desc()).all()
-
-    for msg, ticket in unread_msgs[:5]:
-        notifications.append(NotificationSchema(
-            id=f"msg_{msg.message_id}",
-            type="ticket_reply",
-            title=f"Reply from {msg.sender_name or 'Teacher'}",
-            message=(msg.message[:80] + "…") if len(msg.message) > 80 else msg.message,
-            date=msg.created_at.isoformat() if msg.created_at else "",
-            is_read=False,
-            link="/parent/communication",
-        ))
+    from services.parent_notifications import notification_history
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        notifications = [NotificationSchema(**row) for row in notification_history(db, student_id, current.parent_id, 10)]
+    except SQLAlchemyError as error:
+        raise HTTPException(503, 'Unable to load notifications. Please try again.') from error
+    today = school_today()
 
     # 2. Unread Teacher remarks (new ticket messages of type TEACHER not yet read)
     student = db.query(StudentMaster).filter(StudentMaster.student_id == student_id).first()
 
-    # 3. Recent class notices (is_read tracked client-side via localStorage)
-    if student:
     
-        class_info = db.query(ClassMaster).filter(ClassMaster.class_id == student.class_id).first()
+    # 3. Recent class notices (common + class-specific)
+    if student:
+        class_info = (
+            db.query(ClassMaster)
+            .filter(ClassMaster.class_id == student.class_id)
+            .first()
+        )
         class_name = class_info.class_name if class_info else None
-        notice_q = db.query(NoticeBoard)\
-            .filter(NoticeBoard.notice_text.isnot(None))\
+
+        notice_q = (
+            db.query(NoticeBoard)
+            .filter(NoticeBoard.notice_text.isnot(None))
             .filter(NoticeBoard.notice_text != '')
-        if class_name:
-            notice_q = notice_q.filter(
+            # Show only Active notices; preserve legacy NULL status
+            .filter(
                 or_(
-                    NoticeBoard.applicable_class == class_name,
-                    NoticeBoard.applicable_class == 'All',
-                    NoticeBoard.applicable_class.is_(None),
+                    NoticeBoard.record_status.is_(None),
+                    func.lower(
+                        func.trim(NoticeBoard.record_status)
+                    ) == 'active'
                 )
             )
-        notices = notice_q.order_by(NoticeBoard.created_at.desc()).limit(5).all()
+        )
+
+        # Common notices must appear for every student.
+        # Class-specific notices appear only for matching class.
+        notice_conditions = [
+            func.lower(
+                func.trim(NoticeBoard.applicable_class)
+            ) == 'all',
+            NoticeBoard.applicable_class.is_(None),
+        ]
+
+        if class_name:
+            notice_conditions.append(
+                func.lower(
+                    func.trim(NoticeBoard.applicable_class)
+                ) == class_name.strip().lower()
+            )
+
+        notice_q = notice_q.filter(or_(*notice_conditions))
+
+        notices = (
+            notice_q
+            .order_by(
+                NoticeBoard.created_at.desc().nullslast(),
+                NoticeBoard.notice_id.desc()
+            )
+            .limit(5)
+            .all()
+        )
+
         for n in notices:
             notifications.append(NotificationSchema(
                 id=f"not_{n.notice_id}",
                 type="announcement",
                 title=n.notice_title or "New Notice",
-                message=(n.notice_text[:80] + "…") if n.notice_text and len(n.notice_text) > 80 else (n.notice_text or ""),
-                date=n.created_at.isoformat() if n.created_at else today.isoformat(),
-                is_read=False,  # read state tracked client-side
+                message=(
+                    n.notice_text[:80] + "…"
+                    if n.notice_text and len(n.notice_text) > 80
+                    else (n.notice_text or "")
+                ),
+                date=(
+                    n.created_at.isoformat()
+                    if n.created_at else today.isoformat()
+                ),
+                is_read=False,
                 link=f"/parent/notices?open={n.notice_id}",
             ))
+
 
     notifications.sort(key=lambda x: x.date, reverse=True)
     return notifications[:10]
