@@ -1,5 +1,6 @@
 'use client';
 import { SpeakerWaveIcon } from '@heroicons/react/24/outline';
+import { useTranslations } from 'next-intl';
 
 export default function SpeakBtn({
   textKey,
@@ -12,12 +13,13 @@ export default function SpeakBtn({
   onSpeak: () => void;
   fallback?: boolean;
 }) {
+  const t = useTranslations('speech');
   const active = speaking === textKey;
   const title = active
-    ? 'Stop reading'
+    ? t('stopReadingAloud')
     : fallback
-    ? 'Read aloud (using fallback voice for this language)'
-    : 'Read aloud';
+    ? t('readAloudFallbackVoice')
+    : t('readAloudButton');
 
   return (
     <button

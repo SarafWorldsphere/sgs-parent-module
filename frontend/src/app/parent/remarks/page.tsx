@@ -4,19 +4,48 @@ import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import SpeakBtn from '@/components/SpeakBtn';
-import { fetchRemarksHistory } from '@/lib/api';
+import { fetchRemarksHistory, fetchNotifications, fetchConversationRecipients } from '@/lib/api';
+import { readNotificationIds, saveNotificationIds, NOTIFICATION_READ_EVENT } from '@/lib/notificationReadState';
 import { useDashboard } from '@/lib/DashboardContext';
 import { useTranslation, useTTS } from '@/lib/multilingual';
+import { useTranslations } from 'next-intl';
+import { formatDate } from '@/lib/formatDate';
 
 type RemarkData = {
   remark_id: number;
   teacher_name: string;
+  teacher_user_id?: number | null;
   subject: string;
   comment: string;
   date: string;
   ticket_id?: number | null;
   is_read?: boolean;
 };
+
+type TeacherOption = {
+  teacher_id: string;
+  recipient_user_id: number | null;
+  name: string;
+  role: string;
+};
+
+// Clean test prefixes and database-style underscores for display/translation only.
+// Original names and values remain unchanged for filtering and API navigation.
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/TEST_/gi, '')
+    .replace(/_/g, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
+const normalizeTeacherName = (raw: string): string =>
+  raw
+    .replace(/^(mr\.|mrs\.|ms\.|miss\.|dr\.|prof\.|shri|smt\.)\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 
 const COLORS = [
   { dot: '#22C55E', bg: '#DCFCE7', text: '#166534' },
@@ -53,14 +82,21 @@ function saveReadRemarkIds(studentId: number, ids: Set<number>) {
 function RemarkModal({
   remark,
   displayText,
+  displayTeacher,
+  displaySubject,
+  language,
   onClose,
   onTalkToTeacher,
 }: {
   remark: RemarkData;
   displayText: string;
+  displayTeacher: string;
+  displaySubject: string;
+  language: string;
   onClose: () => void;
   onTalkToTeacher: () => void;
 }) {
+  const t = useTranslations('remarks');
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
@@ -71,8 +107,8 @@ function RemarkModal({
           <div className="flex items-center gap-3">
             <span className="text-xl">💬</span>
             <div>
-              <h3 className="font-bold text-white">{remark.teacher_name}</h3>
-              <p className="text-xs text-slate-400 mt-0.5">{remark.subject} · {remark.date}</p>
+              <h3 className="font-bold text-white">{displayTeacher}</h3>
+              <p className="text-xs text-slate-400 mt-0.5">{displaySubject} · {formatDate(remark.date, language)}</p>
             </div>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white text-xl font-bold leading-none">×</button>
@@ -86,14 +122,14 @@ function RemarkModal({
             className="flex-1 py-2.5 rounded-xl border font-semibold text-sm text-slate-300 hover:bg-white/10 transition-colors"
             style={{ borderColor: 'rgba(255,255,255,0.15)' }}
           >
-            Close
+            {t('remarksModalClose')}
           </button>
           <button
             onClick={onTalkToTeacher}
             className="flex-1 py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors"
             style={{ color: '#7E22CE', background: '#F3E8FF', border: '1px solid #E9D5FF' }}
           >
-            💬 Talk to Teacher
+            💬 {t('remarksTalkToTeacher')}
           </button>
         </div>
       </div>
@@ -106,11 +142,43 @@ function RemarkModal({
 export default function RemarksHistory() {
   const router = useRouter();
   const { studentId, setStudentId, parentId, language, setLanguage } = useDashboard();
+  const t = useTranslations('remarks');
   const [remarks,     setRemarks]     = useState<RemarkData[]>([]);
   const [isLoading,   setIsLoading]   = useState(true);
-  const [subj,        setSubj]        = useState('All Subjects');
+  const [selectedTeacher, setSelectedTeacher] = useState<string>('ALL');
+  const [classTeachers,   setClassTeachers]   = useState<TeacherOption[]>([]);
+
+  useEffect(() => {
+    setSelectedTeacher('ALL');
+    setClassTeachers([]);
+    if (!studentId) return;
+    let cancelled = false;
+    fetchConversationRecipients(studentId)
+      .then(list => {
+        if (cancelled) return;
+        const seen = new Set<string>();
+        const unique: TeacherOption[] = [];
+        for (const t of (Array.isArray(list) ? list : []) as TeacherOption[]) {
+          const norm = normalizeTeacherName(t.name || '');
+          const key = t.recipient_user_id != null ? `u:${t.recipient_user_id}` : `n:${norm}`;
+          if (!norm || seen.has(key)) continue;
+          seen.add(key);
+          unique.push(t);
+        }
+        setClassTeachers(unique);
+      })
+      .catch(() => {
+        if (!cancelled) setClassTeachers([]);
+      });
+    return () => { cancelled = true; };
+  }, [studentId]);
   const [readIds,     setReadIds]     = useState<Set<number>>(new Set());
-  const [modalRemark, setModalRemark] = useState<{ remark: RemarkData; displayText: string } | null>(null);
+  const [modalRemark, setModalRemark] = useState<{
+    remark: RemarkData;
+    displayText: string;
+    displayTeacher: string;
+    displaySubject: string;
+  } | null>(null);
 
   const { speaking, speak, fallbackLang } = useTTS();
 
@@ -121,33 +189,140 @@ export default function RemarksHistory() {
 
   useEffect(() => {
     if (!studentId) { setIsLoading(false); return; }
-    const loadHistory = async () => {
-      setIsLoading(true);
-      setSubj('All Subjects');
+    let cancelled = false;
+
+    const loadHistory = async (showSpinner = true) => {
+      if (showSpinner) setIsLoading(true);
       try {
-        const result = await fetchRemarksHistory(studentId);
-        setRemarks(result || []);
-        const ids = new Set<number>((result || []).map((r: RemarkData) => r.remark_id));
+        const [result, notifs] = await Promise.all([
+          fetchRemarksHistory(studentId),
+          fetchNotifications(studentId).catch(() => []),
+        ]);
+        if (cancelled) return;
+
+        const baseRemarks: RemarkData[] = Array.isArray(result) ? result : [];
+        const existingComments = new Set(
+          baseRemarks.map(r => `${(r.comment ?? '').trim().toLowerCase()}|${(r.teacher_name ?? '').trim().toLowerCase()}`),
+        );
+
+        const readNotifSet = readNotificationIds(parentId || 0, studentId);
+        const matchedTeacherNotifs = (Array.isArray(notifs) ? notifs : []).filter((n: any) => {
+          const t = String(n?.type ?? '').toLowerCase();
+          return t === 'teacher_notification' || t === 'teacher_message' || t === 'message';
+        });
+
+        const teacherNotifRemarks: RemarkData[] = matchedTeacherNotifs
+          .map((n: any, idx: number) => {
+            const rawId = String(n?.id ?? '');
+            const numericPart = parseInt(rawId.replace(/\D+/g, ''), 10);
+            const syntheticId = !Number.isNaN(numericPart) && numericPart > 0 ? -numericPart : -(idx + 1000);
+            const convId = n?.conv_id ?? n?.ticket_id ?? null;
+            const rawSender = String(n?.sender_name || n?.teacher_name || '').trim();
+            const titleText = String(n?.subject || n?.title || '');
+            const fromMatch = titleText.match(/message from\s+(.+)$/i);
+            const resolvedSender =
+              rawSender && rawSender.toLowerCase() !== 'faculty' && rawSender.toLowerCase() !== 'teacher'
+                ? rawSender
+                : (fromMatch && fromMatch[1].trim() ? fromMatch[1].trim() : t('remarksFacultyFallback'));
+            return {
+              remark_id: syntheticId,
+              teacher_name: resolvedSender,
+              subject: n?.subject || n?.title || t('remarksFacultyMessageFallback'),
+              comment: n?.message || n?.title || '',
+              date: n?.date || n?.created_at || new Date().toISOString(),
+              ticket_id: convId,
+              is_read: true,
+            };
+          })
+          .filter((item: RemarkData) => {
+            const key = `${item.comment.trim().toLowerCase()}|${item.teacher_name.trim().toLowerCase()}`;
+            return item.comment.trim().length > 0 && !existingComments.has(key);
+          });
+
+        const merged = [...teacherNotifRemarks, ...baseRemarks];
+        setRemarks(merged);
+
+        const prevReadIds = getReadRemarkIds(studentId);
+        const ids = new Set<number>([
+          ...prevReadIds,
+          ...merged.map(r => r.remark_id),
+        ]);
         saveReadRemarkIds(studentId, ids);
         setReadIds(ids);
+
+        const nextNotifIds = new Set<string>(readNotifSet);
+        for (const n of matchedTeacherNotifs) {
+          if (n?.id !== undefined && n?.id !== null) {
+            nextNotifIds.add(String(n.id));
+          }
+        }
+        if (nextNotifIds.size > readNotifSet.size) {
+          saveNotificationIds(parentId || 0, studentId, nextNotifIds);
+        }
       } catch (err) {
         console.error('[SGS] Remarks: failed to load', err);
       } finally {
-        setIsLoading(false);
+        if (!cancelled && showSpinner) setIsLoading(false);
       }
     };
-    loadHistory();
-  }, [studentId]);
-
-  const subjects = useMemo(
-    () => ['All Subjects', ...Array.from(new Set(remarks.map(r => r.subject)))],
-    [remarks],
-  );
+    loadHistory(true);
+    const interval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        loadHistory(false);
+      }
+    }, 5000);
+    const onRead = () => loadHistory(false);
+    window.addEventListener(NOTIFICATION_READ_EVENT, onRead);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener(NOTIFICATION_READ_EVENT, onRead);
+    };
+  }, [studentId, parentId]);
 
   const filtered = useMemo(() => {
-    if (subj === 'All Subjects') return remarks;
-    return remarks.filter(r => r.subject === subj);
-  }, [remarks, subj]);
+    if (selectedTeacher === 'ALL') return remarks;
+    const allFilterTeachers: TeacherOption[] = Array.from(
+      new Map<string, TeacherOption>([
+        ...classTeachers.map(t => [normalizeTeacherName(t.name), t] as const),
+        ...remarks
+          .filter(r => r.teacher_name && !['teacher', 'faculty', 'admin'].includes(r.teacher_name.trim().toLowerCase()))
+          .map(r => [
+            normalizeTeacherName(r.teacher_name),
+            {
+              teacher_id: r.teacher_user_id ? `u-${r.teacher_user_id}` : `r-${normalizeTeacherName(r.teacher_name)}`,
+              recipient_user_id: r.teacher_user_id ?? null,
+              name: r.teacher_name.trim(),
+              role: 'Teacher',
+            },
+          ] as const),
+      ]).values()
+    );
+    const chosen = allFilterTeachers.find(t => t.teacher_id === selectedTeacher);
+    if (!chosen) return remarks;
+    const targetNorm = normalizeTeacherName(chosen.name);
+    return remarks.filter(r => {
+      if (
+        chosen.recipient_user_id != null &&
+        r.teacher_user_id != null &&
+        Number(chosen.recipient_user_id) === Number(r.teacher_user_id)
+      ) {
+        return true;
+      }
+      const subjMatch = String(r.subject || '').match(/message from\s+(.+)$/i);
+      const rawRemarkTeacher =
+        subjMatch && subjMatch[1].trim()
+          ? subjMatch[1].trim()
+          : (r.teacher_name || '');
+      const remarkNorm = normalizeTeacherName(rawRemarkTeacher);
+      if (!targetNorm || !remarkNorm) return false;
+      return (
+        remarkNorm === targetNorm ||
+        remarkNorm.includes(targetNorm) ||
+        targetNorm.includes(remarkNorm)
+      );
+    });
+  }, [remarks, selectedTeacher, classTeachers]);
 
   const commentTexts = useMemo(
     () => filtered.map(r => r.comment),
@@ -155,16 +330,34 @@ export default function RemarksHistory() {
     [filtered.map(r => r.remark_id).join(',')],
   );
 
-  const { displayed: translatedComments, translating } = useTranslation(commentTexts, language);
+  const subjectTexts = useMemo(
+    () => filtered.map(r => cleanDisplayText(r.subject)),
+    [filtered.map(r => r.remark_id).join(',')]
+  );
+
+  const { displayed: translatedComments, translating: translatingComments } = useTranslation(
+    commentTexts.map(cleanDisplayText), language
+  );
+  const { displayed: translatedSubjects, translating: translatingSubjects } = useTranslation(
+    subjectTexts, language
+  );
+  const translating = translatingComments || translatingSubjects;
 
   const handleTalkToTeacher = (remark: RemarkData) => {
     setModalRemark(null);
     if (remark.ticket_id) {
       router.push(`/parent/communication?conv=${remark.ticket_id}`);
-    } else {
-      const s = encodeURIComponent(`Re: Teacher Remark - ${remark.subject}`);
-      router.push(`/parent/communication?new=1&subject=${s}&category=Academic`);
+      return;
     }
+    const subjMatch = String(remark.subject || '').match(/message from\s+(.+)$/i);
+    const resolvedTeacher =
+      subjMatch && subjMatch[1].trim()
+        ? subjMatch[1].trim()
+        : (remark.teacher_name && remark.teacher_name.toLowerCase() !== 'faculty' ? remark.teacher_name : '');
+    const s = encodeURIComponent(`Re: Teacher Remark - ${remark.subject}`);
+    const tName = encodeURIComponent(resolvedTeacher);
+    const uidPart = remark.teacher_user_id ? `&teacher_user_id=${encodeURIComponent(String(remark.teacher_user_id))}` : '';
+    router.push(`/parent/communication?new=1&subject=${s}&category=Academic&teacher_name=${tName}${uidPart}`);
   };
 
   return (
@@ -186,10 +379,10 @@ export default function RemarksHistory() {
             <div>
               <div className="flex items-center gap-3">
                 <span className="text-3xl" style={{ color: '#A855F7' }}>💬</span>
-                <h1 className="text-2xl font-black text-white tracking-tight">Teacher Remarks History</h1>
+                <h1 className="text-2xl font-black text-white tracking-tight">{t('remarksPageTitle')}</h1>
               </div>
               <p className="text-slate-400 font-medium mt-1 ml-11">
-                View all remarks and feedback shared by teachers.
+                {t('remarksPageSubtitle')}
               </p>
             </div>
 
@@ -197,19 +390,39 @@ export default function RemarksHistory() {
               {translating && (
                 <span className="text-[11px] text-purple-500 font-semibold flex items-center gap-1">
                   <span className="w-3 h-3 rounded-full border-2 border-purple-400 border-t-transparent animate-spin inline-block" />
-                  Translating…
+                  {t('remarksTranslating')}
                 </span>
               )}
               <div className="flex items-center gap-2 rounded-xl px-4 py-2" style={{background:'#1e293b',border:'1px solid rgba(255,255,255,0.1)'}}>
                 <span className="text-slate-400">🔻</span>
                 <select
-                  value={subj}
-                  onChange={e => setSubj(e.target.value)}
+                  value={selectedTeacher}
+                  onChange={e => setSelectedTeacher(e.target.value)}
                   className="border-none outline-none text-sm font-bold text-white min-w-[120px] cursor-pointer appearance-none"
                   style={{background:'#1e293b',color:'#F8FAFC'}}
                 >
-                  {subjects.map(s => <option key={s} value={s} style={{background:'#1e293b',color:'#F8FAFC'}}>{s}</option>)}
-                </select>
+              <option value="ALL" className="bg-slate-800 text-white">{t('remarksAllTeachersFilter')}</option>
+              {Array.from(
+                new Map<string, TeacherOption>([
+                  ...classTeachers.map(t => [normalizeTeacherName(t.name), t] as const),
+                  ...remarks
+                    .filter(r => r.teacher_name && !['teacher', 'faculty', 'admin'].includes(r.teacher_name.trim().toLowerCase()))
+                    .map(r => [
+                      normalizeTeacherName(r.teacher_name),
+                      {
+                        teacher_id: r.teacher_user_id ? `u-${r.teacher_user_id}` : `r-${normalizeTeacherName(r.teacher_name)}`,
+                        recipient_user_id: r.teacher_user_id ?? null,
+                        name: r.teacher_name.trim(),
+                        role: 'Teacher',
+                      },
+                    ] as const),
+                ]).values()
+              ).map(t => (
+                <option key={t.teacher_id} value={t.teacher_id} className="bg-slate-800 text-white">
+                  {cleanDisplayText(t.name)}
+                </option>
+              ))}
+            </select>
               </div>
             </div>
           </div>
@@ -221,8 +434,8 @@ export default function RemarksHistory() {
           ) : filtered.length === 0 ? (
             <div className="py-20 text-center bg-white/5 rounded-3xl border border-white/10 border-dashed">
               <p className="text-4xl mb-3">📭</p>
-              <p className="text-white font-bold text-lg">No remarks found.</p>
-              <p className="text-slate-400 text-sm mt-1">Check back later for teacher feedback.</p>
+              <p className="text-white font-bold text-lg">{t('remarksNoneFound')}</p>
+              <p className="text-slate-400 text-sm mt-1">{t('remarksCheckLater')}</p>
             </div>
           ) : (
             <div className="relative pb-10">
@@ -233,7 +446,9 @@ export default function RemarksHistory() {
                   const colorConfig = COLORS[index % COLORS.length];
                   const initials    = getInitials(remark.teacher_name || 'TR');
                   const isUnread    = !readIds.has(remark.remark_id);
-                  const displayText = translatedComments[index] ?? remark.comment;
+                  const displayText = translatedComments[index] ?? cleanDisplayText(remark.comment);
+                  const displayTeacher = cleanDisplayText(remark.teacher_name);
+                  const displaySubject = translatedSubjects[index] ?? cleanDisplayText(remark.subject);
                   const ttsKey      = `remark_${remark.remark_id ?? index}`;
                   const isFallback  = !!fallbackLang && speaking === ttsKey;
 
@@ -249,7 +464,12 @@ export default function RemarksHistory() {
 
                       {/* Content card — click to open modal */}
                       <div
-                        onClick={() => setModalRemark({ remark, displayText })}
+                        onClick={() => setModalRemark({
+                          remark,
+                          displayText,
+                          displayTeacher: cleanDisplayText(remark.teacher_name),
+                          displaySubject: translatedSubjects[index] ?? cleanDisplayText(remark.subject),
+                        })}
                         className={`flex-1 bg-white/5 rounded-2xl border hover:bg-white/10 transition-all p-4 sm:p-5 cursor-pointer ${isUnread ? 'border-purple-500/40' : 'border-white/10'}`}
                       >
                         <div className="flex items-start justify-between gap-3 mb-3">
@@ -262,14 +482,14 @@ export default function RemarksHistory() {
                             </div>
                             <div>
                               <h3 className="font-black text-white text-sm sm:text-base leading-tight">
-                                {remark.teacher_name}
+                                {displayTeacher}
                               </h3>
                               <div className="flex flex-wrap items-center gap-2 mt-1">
                                 <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-slate-400 bg-white/10 px-2 py-0.5 rounded border border-white/10">
-                                  {remark.subject}
+                                  {displaySubject}
                                 </span>
                                 <span className="text-[10px] sm:text-xs font-bold text-slate-400">
-                                  {remark.date}
+                                  {formatDate(remark.date, language)}
                                 </span>
                               </div>
                             </div>
@@ -278,7 +498,7 @@ export default function RemarksHistory() {
                           <div className="flex items-center gap-2 shrink-0">
                             {isUnread && (
                               <div className="bg-[#F3E8FF] text-[#7E22CE] text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-2 py-1 rounded-md">
-                                New
+                                {t('remarksNewBadge')}
                               </div>
                             )}
                             <SpeakBtn
@@ -302,14 +522,14 @@ export default function RemarksHistory() {
                               href={`/parent/communication?conv=${remark.ticket_id}`}
                               className="text-[11px] font-bold text-purple-600 hover:underline"
                             >
-                              View full conversation →
+                              {t('remarksViewConversation')}
                             </a>
                           ) : (
                             <button
                               onClick={() => handleTalkToTeacher(remark)}
                               className="text-[11px] font-bold text-purple-600 hover:underline"
                             >
-                              💬 Talk to Teacher
+                              💬 {t('remarksTalkToTeacher')}
                             </button>
                           )}
                         </div>
@@ -319,9 +539,6 @@ export default function RemarksHistory() {
                 })}
               </div>
 
-              <div className="flex items-center justify-center gap-1.5 mt-8 text-xs font-bold text-slate-500">
-                <span>ⓘ</span> Showing latest remarks on top
-              </div>
             </div>
           )}
         </div>
@@ -332,6 +549,9 @@ export default function RemarksHistory() {
         <RemarkModal
           remark={modalRemark.remark}
           displayText={modalRemark.displayText}
+          displayTeacher={modalRemark.displayTeacher}
+          displaySubject={modalRemark.displaySubject}
+          language={language}
           onClose={() => setModalRemark(null)}
           onTalkToTeacher={() => handleTalkToTeacher(modalRemark.remark)}
         />

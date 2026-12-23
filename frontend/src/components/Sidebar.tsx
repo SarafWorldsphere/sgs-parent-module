@@ -7,10 +7,15 @@ import { useSchool } from '@saraswati/tenant-kit';
 import { clearAICache } from '@/lib/aiService';
 import { schoolLogo } from '@saraswati/tenant-kit';
 import { parentMenu } from '@/lib/parentNav';
+import { fetchConversations, fetchNotifications } from '@/lib/api';
+import { readNotificationIds, NOTIFICATION_READ_EVENT } from '@/lib/notificationReadState';
+import { useDashboard } from '@/lib/DashboardContext';
+import { useTranslations } from 'next-intl';
 
 // ── Logout Confirmation Dialog ────────────────────────────────────────────────
 
 function LogoutDialog({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) {
+  const t = useTranslations('logout');
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onCancel} />
@@ -19,8 +24,8 @@ function LogoutDialog({ onConfirm, onCancel }: { onConfirm: () => void; onCancel
           <div className="flex items-center gap-3 mb-4">
             <div className="w-11 h-11 rounded-full bg-red-500/20 flex items-center justify-center text-xl shrink-0">👋</div>
             <div>
-              <h3 className="font-black text-white text-lg leading-tight">Log out?</h3>
-              <p className="text-sm text-slate-400 mt-0.5">Are you sure you want to logout?</p>
+              <h3 className="font-black text-white text-lg leading-tight">{t('logoutDialogTitle')}</h3>
+              <p className="text-sm text-slate-400 mt-0.5">{t('logoutDialogConfirm')}</p>
             </div>
           </div>
           <div className="flex gap-3 mt-6">
@@ -29,13 +34,13 @@ function LogoutDialog({ onConfirm, onCancel }: { onConfirm: () => void; onCancel
               className="flex-1 py-2.5 rounded-xl border font-semibold text-sm text-slate-300 hover:bg-white/10 transition-colors"
               style={{ borderColor: 'rgba(255,255,255,0.15)' }}
             >
-              Cancel
+              {t('logoutDialogCancel')}
             </button>
             <button
               onClick={onConfirm}
               className="flex-1 py-2.5 rounded-xl font-bold text-sm text-white bg-red-500 hover:bg-red-600 transition-colors"
             >
-              Logout
+              {t('logoutDialogConfirmButton')}
             </button>
           </div>
         </div>
@@ -54,14 +59,40 @@ function Toast({ message }: { message: string }) {
   );
 }
 
+const MENU_LABELS: Record<string, string> = {
+  '/parent/dashboard': 'sidebarDashboardLink',
+  '/parent/timetable': 'sidebarTimetableLink',
+  '/parent/assessments': 'sidebarAssessmentsLink',
+  '/parent/assignments': 'sidebarAssignmentsLink',
+  '/parent/remarks': 'sidebarRemarksLink',
+  '/parent/notices': 'sidebarNoticesLink',
+  '/parent/communication': 'sidebarCommunicationLink',
+};
+
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 
 export default function Sidebar() {
   const school = useSchool();
   const pathname = usePathname();
+  const {
+  studentId: ctxStudentId,
+  parentId: ctxParentId,
+} = useDashboard();
+  const tNav = useTranslations('nav');
+  const tLogout = useTranslations('logout');
   const [isOpen, setIsOpen] = useState(false);
   const [showLogoutDlg, setShowLogoutDlg] = useState(false);
   const [showToast, setShowToast] = useState(false);
+  const [unreadCommCount, setUnreadCommCount] = useState(0);
+  const [hasUnreadRemarks, setHasUnreadRemarks] = useState(false);
+
+
+  const effectiveStudentId =
+    ctxStudentId ||
+    (typeof window !== 'undefined' ? Number(localStorage.getItem('sgs_student_id') || 0) : 0);
+  const effectiveParentId =
+    ctxParentId ||
+    (typeof window !== 'undefined' ? Number(localStorage.getItem('sgs_parent_id') || 0) : 0);
 
   // Listen for toggle events dispatched by TopBar's hamburger button
   useEffect(() => {
@@ -75,6 +106,51 @@ export default function Sidebar() {
     setIsOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    if (!effectiveStudentId) return;
+    let cancelled = false;
+
+    const refreshBadges = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        if (effectiveParentId) {
+          const convs = await fetchConversations(effectiveStudentId, effectiveParentId);
+          if (!cancelled && Array.isArray(convs)) {
+            const totalUnread = convs.reduce(
+              (sum: number, c: any) => sum + (Number(c?.unread_count) || 0),
+              0,
+            );
+            setUnreadCommCount(pathname.startsWith('/parent/communication') ? 0 : totalUnread);
+          }
+        }
+
+        const notifs = await fetchNotifications(effectiveStudentId);
+        if (!cancelled && Array.isArray(notifs)) {
+          const readSet = readNotificationIds(effectiveParentId || 0, effectiveStudentId);
+          const unreadTeacherNotif = notifs.some((n: any) => {
+            const t = String(n?.type ?? '').toLowerCase();
+            const isTeacherMsg = t === 'teacher_notification' || t === 'teacher_message' || t === 'message';
+            return isTeacherMsg && !n?.is_read && !readSet.has(String(n?.id ?? ''));
+          });
+          setHasUnreadRemarks(pathname.startsWith('/parent/remarks') ? false : unreadTeacherNotif);
+        }
+      } catch {
+        // Ignore transient badge poll errors
+      }
+    };
+
+    refreshBadges();
+    const timer = window.setInterval(refreshBadges, 5000);
+    window.addEventListener(NOTIFICATION_READ_EVENT, refreshBadges);
+    window.addEventListener('sgsNoticeRead', refreshBadges);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener(NOTIFICATION_READ_EVENT, refreshBadges);
+      window.removeEventListener('sgsNoticeRead', refreshBadges);
+    };
+  }, [effectiveStudentId, effectiveParentId, pathname]);
+
   const handleLogoutConfirm = () => {
     clearAICache();
     setShowLogoutDlg(false);
@@ -83,6 +159,11 @@ export default function Sidebar() {
       window.location.replace("/");
     }, 1000);
   };
+
+  const menuItems = parentMenu.map((item) => ({
+    ...item,
+    name: tNav(MENU_LABELS[item.path] ?? 'sidebarDashboardLink'),
+  }));
 
   return (
     <>
@@ -106,13 +187,13 @@ export default function Sidebar() {
           <img src={schoolLogo(school.tenantId)} alt="" className="h-10 w-auto" />
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold leading-tight truncate">{school.shortName}</p>
-            <p className="text-xs text-white/70">Parent Dashboard</p>
+            <p className="text-xs text-white/70">{tNav('sidebarParentDashboard')}</p>
           </div>
           {/* Close button — mobile only */}
           <button
             onClick={() => setIsOpen(false)}
             className="md:hidden text-gray-400 hover:text-white transition-colors shrink-0"
-            aria-label="Close menu"
+            aria-label={tNav('sidebarCloseMenu')}
           >
             <XMarkIcon className="w-5 h-5" />
           </button>
@@ -120,20 +201,31 @@ export default function Sidebar() {
 
         <nav className="flex-1 py-6">
           <ul className="space-y-2 px-4">
-            {parentMenu.map((item) => {
+            {menuItems.map((item) => {
               const isActive = pathname.startsWith(item.path);
               return (
                 <li key={item.path}>
                   <Link
                     href={item.path}
-                    className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                    className={`flex items-center gap-2 px-2.5 py-2.5 rounded-lg text-[13px] transition-colors ${
                       isActive
                         ? 'bg-[var(--school-accent)] text-white'
                         : 'text-white/80 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     <span>{item.icon}</span>
-                    <span className="font-medium">{item.name}</span>
+                    <span className="font-medium flex-1 truncate">{item.name}</span>
+                    {item.path === '/parent/communication' && unreadCommCount > 0 && (
+                      <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold">
+                        {unreadCommCount > 9 ? '9+' : unreadCommCount}
+                      </span>
+                    )}
+                    {item.path === '/parent/remarks' && hasUnreadRemarks && (
+                      <span
+                        className="ml-auto w-2.5 h-2.5 rounded-full bg-orange-400 ring-2 ring-orange-400/30 shrink-0"
+                        aria-label={tNav('sidebarUnreadRemarksBadge')}
+                      />
+                    )}
                   </Link>
                 </li>
               );
@@ -146,7 +238,7 @@ export default function Sidebar() {
                 className="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-red-400 hover:bg-red-500/10 hover:text-red-300"
               >
                 <ArrowRightOnRectangleIcon className="w-5 h-5 shrink-0" />
-                <span className="font-medium">Logout</span>
+                <span className="font-medium">{tNav('sidebarLogoutButton')}</span>
               </button>
             </li>
           </ul>
@@ -158,7 +250,7 @@ export default function Sidebar() {
               <span className="text-4xl">👨‍👩‍👦</span>
             </div>
             <p className="text-sm font-medium leading-tight">
-              Stay connected with your child&apos;s learning journey.
+              {tNav('sidebarTagline')}
             </p>
           </div>
         </div>
@@ -171,7 +263,7 @@ export default function Sidebar() {
         />
       )}
 
-      {showToast && <Toast message="You have been logged out successfully." />}
+      {showToast && <Toast message={tLogout('logoutSuccessToast')} />}
     </>
   );
 }

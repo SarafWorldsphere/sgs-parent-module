@@ -1,12 +1,14 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import MicBtn from '@/components/MicBtn';
 import SpeakBtn from '@/components/SpeakBtn';
 import { useDashboard } from '@/lib/DashboardContext';
 import { useTranslation, useSpeechInput, useTTS } from '@/lib/multilingual';
+import { useTranslations } from 'next-intl';
+import { formatDate, formatTime, isSameSchoolDay } from '@/lib/formatDate';
 import {
   fetchConversations,
   fetchConversationMessages,
@@ -36,6 +38,10 @@ interface Conversation {
   latest_message_time: string | null;
   latest_sender: string | null;
   unread_count: number;
+  /** The teacher on this conversation and the subject(s) they take in this
+   *  child's class, e.g. "Mathematics". Null for an office or old row. */
+  recipient_teacher_id?: string | null;
+  teacher_subject?: string | null;
 }
 
 interface Message {
@@ -49,7 +55,8 @@ interface Message {
 }
 
 interface Recipient {
-  teacher_id: number | null;
+  teacher_id: string;
+  recipient_user_id: number | null;
   name: string;
   role: string;
 }
@@ -77,45 +84,101 @@ const CATEGORY_COLOR: Record<string, string> = {
   'Exam / Test':     'bg-red-100 text-red-600',
   'General Enquiry': 'bg-gray-100 text-gray-600',
   'PTM Request':     'bg-pink-100 text-pink-700',
+  // Sent by a teacher from Faculty → Inform Parent
+  'Performance Update': 'bg-indigo-100 text-indigo-700',
+  'Attendance Alert':   'bg-amber-100 text-amber-700',
+  'General Notice':     'bg-slate-100 text-slate-700',
 };
 
 const FILTER_TABS = ['All', 'Unread', 'Academic', 'Leave Request', 'General Enquiry'];
 
+
+const CATEGORY_KEYS: Record<string, string> = {
+  'Academic': 'communicationCategoryAcademic',
+  'Leave Request': 'communicationCategoryLeaveRequest',
+  'Homework': 'communicationCategoryHomework',
+  'Behavior': 'communicationCategoryBehavior',
+  'Exam / Test': 'communicationCategoryExam',
+  'General Enquiry': 'communicationCategoryGeneral',
+  'PTM Request': 'communicationCategoryPtm',
+  'Performance Update': 'communicationCategoryPerformanceUpdate',
+  'Attendance Alert': 'communicationCategoryAttendanceAlert',
+  'General Notice': 'communicationCategoryGeneralNotice',
+};
+
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-function timeAgo(iso: string | null): string {
-  if (!iso) return '';
-  try {
-    const diff  = Date.now() - new Date(iso).getTime();
-    const mins  = Math.floor(diff / 60000);
-    const hours = Math.floor(diff / 3600000);
-    const days  = Math.floor(diff / 86400000);
-    if (mins < 1)   return 'Just now';
-    if (mins < 60)  return `${mins}m ago`;
-    if (hours < 24) return `${hours}h ago`;
-    if (days < 7)   return `${days}d ago`;
-    return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-  } catch { return ''; }
+
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/TEST_/gi, '').replace(/_/g, ' ').replace(/\\s+/g, ' ').trim();
 }
 
-function msgTime(iso: string): string {
+function timeAgo(
+  iso: string | null,
+  language: string,
+  labels?: { justNow?: string; minutes?: (count: number) => string; hours?: (count: number) => string; days?: (count: number) => string },
+): string {
   if (!iso) return '';
+
   try {
-    const d   = new Date(iso);
-    const now = new Date();
-    const sameDay =
-      d.getDate() === now.getDate() &&
-      d.getMonth() === now.getMonth() &&
-      d.getFullYear() === now.getFullYear();
-    if (sameDay)
-      return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-    return (
-      d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) +
-      ' · ' +
-      d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+    const normalized = iso.includes(' ') ? iso.replace(' ', 'T') : iso;
+    const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(normalized);
+
+    // Treat timezone-naive database timestamps as UTC.
+    const date = new Date(
+      hasTimezone ? normalized : `${normalized}Z`
     );
-  } catch { return ''; }
+
+    const diff = Math.max(0, Date.now() - date.getTime());
+    const mins = Math.floor(diff / 60000);
+    const hours = Math.floor(diff / 3600000);
+    const days = Math.floor(diff / 86400000);
+
+    if (mins < 1) return labels?.justNow ?? 'Just now';
+    if (mins < 60) return labels?.minutes?.(mins) ?? `${mins}m ago`;
+    if (hours < 24) return labels?.hours?.(hours) ?? `${hours}h ago`;
+    if (days < 7) return labels?.days?.(days) ?? `${days}d ago`;
+
+    return formatDate(date, language, { day: '2-digit', month: 'short' });
+  } catch {
+    return '';
+  }
 }
+
+
+
+function parseServerDate(iso: string): Date {
+  // If timestamp already contains timezone information, preserve it.
+  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(iso);
+
+  // Database timestamps without timezone are treated as UTC.
+  const normalized = iso.includes(' ') ? iso.replace(' ', 'T') : iso;
+
+  return new Date(
+    hasTimezone ? normalized : `${normalized}Z`
+  );
+}
+
+function msgTime(iso: string, language: string): string {
+  if (!iso) return '';
+
+  try {
+    const d = parseServerDate(iso);
+    const now = new Date();
+
+    const sameDay = isSameSchoolDay(d, now);
+
+    if (sameDay) {
+      return formatTime(d, language);
+    }
+
+    return `${formatDate(d, language, { day: '2-digit', month: 'short' })} · ${formatTime(d, language)}`;
+  } catch {
+    return '';
+  }
+}
+
 
 function initials(name: string): string {
   return name
@@ -126,13 +189,21 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-function categoryBadge(cat: string) {
+function categoryBadge(cat: string, displayCat?: string) {
   const cls = CATEGORY_COLOR[cat] ?? 'bg-gray-100 text-gray-600';
   return (
     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}`}>
-      {cat}
+      {displayCat ?? cat}
     </span>
   );
+}
+
+function useCategoryLabel() {
+  const t = useTranslations('communication');
+  return (cat: string) => {
+    const key = CATEGORY_KEYS[cat];
+    return key ? t(key) : cat;
+  };
 }
 
 // ── Conversation List Item ─────────────────────────────────────────────────
@@ -142,12 +213,26 @@ function ConvItem({
   selected,
   displaySubject,
   displayPreview,
+  displayRecipientName,
+  displayTeacherSubject,
+  displayYou,
+  displayNoMessages,
+  timeLabels,
+  language,
+  displayCategory,
   onClick,
 }: {
   conv: Conversation;
   selected: boolean;
   displaySubject?: string;
   displayPreview?: string;
+  displayRecipientName?: string;
+  displayTeacherSubject?: string;
+  displayYou?: string;
+  displayNoMessages?: string;
+  timeLabels?: { justNow?: string; minutes?: (count: number) => string; hours?: (count: number) => string; days?: (count: number) => string };
+  language: string;
+  displayCategory?: string;
   onClick: () => void;
 }) {
   const isParentLast = conv.latest_sender === 'PARENT';
@@ -168,23 +253,31 @@ function ConvItem({
         <div className="flex-1 min-w-0">
           <div className="flex justify-between items-center gap-1">
             <p className="text-sm font-semibold text-white truncate">
-              {conv.recipient_name}
+              {displayRecipientName ?? conv.recipient_name}
             </p>
             <span className="text-[10px] text-slate-500 shrink-0">
-              {timeAgo(conv.latest_message_time ?? conv.updated_at)}
+              {timeAgo(conv.latest_message_time ?? conv.updated_at, language, timeLabels)}
             </span>
           </div>
-          <p className="text-xs text-slate-400 truncate mt-0.5">
-            {displaySubject ?? conv.subject}
-          </p>
+          {conv.teacher_subject && (
+            <p className="text-[11px] font-semibold text-orange-300 truncate">
+              {displayTeacherSubject ?? conv.teacher_subject}
+            </p>
+          )}
+          <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+            {categoryBadge(conv.category, displayCategory)}
+            <p className="text-xs text-slate-400 truncate">
+              {displaySubject ?? conv.subject}
+            </p>
+          </div>
           <div className="flex items-center justify-between mt-1 gap-2">
             <p
               className={`text-[11px] truncate flex-1 ${
                 conv.unread_count > 0 ? 'font-semibold text-white' : 'text-slate-500'
               }`}
             >
-              {isParentLast ? 'You: ' : ''}
-              {displayPreview ?? conv.latest_message ?? 'No messages yet'}
+              {isParentLast ? (displayYou ?? 'You: ') : ''}
+              {displayPreview ?? conv.latest_message ?? (displayNoMessages ?? 'No messages yet')}
             </p>
             {conv.unread_count > 0 && (
               <span className="w-4 h-4 rounded-full bg-orange-500 text-white text-[9px] font-black flex items-center justify-center shrink-0">
@@ -203,14 +296,18 @@ function ConvItem({
 function MessageBubble({
   msg,
   displayText,
+  displaySenderName,
   speaking,
   fallback = false,
+  language,
   onSpeak,
 }: {
   msg: Message;
   displayText: string;
+  displaySenderName: string;
   speaking: string | null;
   fallback?: boolean;
+  language: string;
   onSpeak: () => void;
 }) {
   const isParent = msg.sender_type === 'PARENT';
@@ -225,9 +322,9 @@ function MessageBubble({
         >
           {initials(msg.sender_name)}
         </div>
-        <span className="text-[11px] font-semibold text-slate-400">{msg.sender_name}</span>
+        <span className="text-[11px] font-semibold text-slate-400">{displaySenderName}</span>
         <span className="text-[10px] text-slate-600">·</span>
-        <span className="text-[10px] text-slate-500">{msgTime(msg.created_at)}</span>
+        <span className="text-[10px] text-slate-500">{msgTime(msg.created_at, language)}</span>
         <SpeakBtn
           textKey={ttsKey}
           speaking={speaking}
@@ -259,6 +356,7 @@ function NewConversationModal({
   prefilledSubject = '',
   prefilledCategory = 'Academic',
   prefilledRecipient = null,
+  lockRecipient = false,
   onClose,
   onCreate,
 }: {
@@ -269,10 +367,33 @@ function NewConversationModal({
   prefilledSubject?: string;
   prefilledCategory?: string;
   prefilledRecipient?: Recipient | null;
+  lockRecipient?: boolean;
   onClose: () => void;
   onCreate: (conv: Conversation) => void;
 }) {
+  const uniqueRecipients = useMemo(() => {
+    const seen = new Set<string>();
+    return recipients.filter(r => {
+      const key = String(r.name || '')
+        .replace(/^(mr\.|mrs\.|ms\.|miss\.|dr\.|prof\.|shri|smt\.)\s*/i, '')
+        .trim()
+        .toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [recipients]);
+
   const [recipient,   setRecipient]   = useState<Recipient | null>(prefilledRecipient);
+
+  useEffect(() => {
+    if (prefilledRecipient) {
+      const matched = uniqueRecipients.find(
+        r => r.name.trim().toLowerCase() === prefilledRecipient.name.trim().toLowerCase()
+      );
+      setRecipient(matched ?? prefilledRecipient);
+    }
+  }, [prefilledRecipient, uniqueRecipients]);
   const [category,    setCategory]    = useState(prefilledCategory || 'Academic');
   const [subject,     setSubject]     = useState(prefilledSubject || '');
   const [firstMsg,    setFirstMsg]    = useState('');
@@ -281,7 +402,11 @@ function NewConversationModal({
   const [submitting,  setSubmitting]  = useState(false);
   const [error,       setError]       = useState('');
 
-  const { activeField, startFor } = useSpeechInput(language);
+  const t = useTranslations('communication');
+  const tSpeech = useTranslations('speech');
+  const categoryLabel = useCategoryLabel();
+  const { activeField, startFor } = useSpeechInput(language, tSpeech('speechRecognitionUnsupported'));
+  const getRecipientDisplayName = (recipientItem: Recipient) => cleanDisplayText(recipientItem.name);
 
   const isLeaveRequest = category === 'Leave Request';
 
@@ -289,9 +414,9 @@ function NewConversationModal({
     if (!isLeaveRequest) return firstMsg.trim();
     const parts: string[] = [];
     if (leaveFrom && leaveTo) {
-      parts.push(`Leave period: ${leaveFrom} to ${leaveTo}.`);
+      parts.push(`${t('communicationLeavePeriodLabel')} ${leaveFrom} to ${leaveTo}.`);
     } else if (leaveFrom) {
-      parts.push(`Leave date: ${leaveFrom}.`);
+      parts.push(`${t('communicationLeaveDateLabel')} ${leaveFrom}.`);
     }
     if (firstMsg.trim()) parts.push(firstMsg.trim());
     return parts.join('\n');
@@ -301,7 +426,7 @@ function NewConversationModal({
     e.preventDefault();
     const finalMsg = buildFirstMessage();
     if (!recipient || !subject.trim() || !finalMsg) {
-      setError('Please fill all required fields.');
+      setError(t('communicationRequiredFields'));
       return;
     }
     setSubmitting(true);
@@ -313,23 +438,32 @@ function NewConversationModal({
         subject:        subject.trim(),
         category,
         recipient_name: recipient.name,
+        // The picker already resolved a real user id; send it. Without it the
+        // conversation can only be matched to a teacher by name, and a name is
+        // not identity.
+        recipient_user_id: recipient.recipient_user_id,
+        // The teacher by id: what identifies them on SGS, where teachers have
+        // no users_masters row. A 'remark-' id is a placeholder, not a teacher.
+        recipient_teacher_id: recipient.teacher_id && !recipient.teacher_id.startsWith('remark-')
+          ? recipient.teacher_id
+          : null,
         first_message:  finalMsg,
       });
       onCreate(conv);
     } catch {
-      setError('Failed to start conversation. Please try again.');
+      setError(t('communicationStartFailed'));
     } finally {
       setSubmitting(false);
     }
   };
 
   const subjectPlaceholder = isLeaveRequest
-    ? 'e.g. Riya Sharma Leave Request'
-    : 'e.g. Question about last week\'s Mathematics homework';
+    ? t('communicationLeaveSubjectPlaceholder')
+    : t('communicationTopicPlaceholder');
 
   const msgPlaceholder = isLeaveRequest
-    ? 'Describe the reason for leave (e.g. Medical appointment, Family function…)'
-    : 'Write your message here…';
+    ? t('communicationLeavePlaceholder')
+    : t('communicationMessagePlaceholder');
 
   return (
     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
@@ -337,9 +471,9 @@ function NewConversationModal({
         {/* Header */}
         <div className="flex justify-between items-center px-6 py-4 border-b border-white/10 shrink-0">
           <div>
-            <h3 className="font-bold text-white">Start a Conversation</h3>
+            <h3 className="font-bold text-white">{t('communicationModalTitle')}</h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Reach out to a teacher or school department
+              {t('communicationModalSubtitle')}
             </p>
           </div>
           <button
@@ -354,51 +488,70 @@ function NewConversationModal({
           {/* Select recipient */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-2">
-              Who would you like to contact?
+              {lockRecipient ? t('communicationRecipientLabel') : t('communicationWhoToContact')}
             </label>
-            <div className="max-h-40 overflow-y-auto space-y-1.5 border border-white/10 rounded-xl p-2">
-              {recipients.length === 0 ? (
-                <p className="text-sm text-slate-400 text-center py-4">Loading…</p>
-              ) : (
-                recipients.map((r, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => setRecipient(r)}
-                    className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${
-                      recipient?.name === r.name
-                        ? 'bg-orange-500/10 border border-orange-500/40'
-                        : 'hover:bg-white/10 border border-transparent'
-                    }`}
-                  >
+            {lockRecipient ? (
+              <div className="border border-orange-500/40 bg-orange-500/10 rounded-xl px-3.5 py-2.5 flex items-center gap-3">
+                {recipient ? (
+                  <>
                     <div className="w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center text-white text-[11px] font-black shrink-0">
-                      {initials(r.name)}
+                      {initials(recipient.name)}
                     </div>
                     <div>
-                      <p className="text-sm font-semibold text-white">{r.name}</p>
-                      <p className="text-[11px] text-slate-400">{r.role}</p>
+                      <p className="text-sm font-semibold text-white">{getRecipientDisplayName(recipient)}</p>
+                      <p className="text-[11px] text-slate-300">{recipient.role}</p>
                     </div>
-                    {recipient?.name === r.name && (
-                      <span className="ml-auto text-orange-500 text-base">✓</span>
-                    )}
-                  </button>
-                ))
-              )}
-            </div>
+                    <span className="ml-auto text-orange-400 text-xs font-bold">{t('communicationRecipientSelected')}</span>
+                  </>
+                ) : (
+                  <p className="text-sm text-slate-300 py-1">{t('communicationLoadingTeacher')}</p>
+                )}
+              </div>
+            ) : (
+              <div className="max-h-40 overflow-y-auto space-y-1.5 border border-white/10 rounded-xl p-2">
+                {uniqueRecipients.length === 0 ? (
+                  <p className="text-sm text-slate-400 text-center py-4">{t('communicationLoadingRecipients')}</p>
+                ) : (
+                  uniqueRecipients.map((r, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setRecipient(r)}
+                      className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${
+                        recipient?.teacher_id === r.teacher_id
+                          ? 'bg-orange-500/10 border border-orange-500/40'
+                          : 'hover:bg-white/10 border border-transparent'
+                      }`}
+                    >
+                      <div className="w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center text-white text-[11px] font-black shrink-0">
+                        {initials(r.name)}
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-white">{cleanDisplayText(r.name)}</p>
+                        <p className="text-[11px] text-slate-400">{r.role}</p>
+                      </div>
+                      {recipient?.teacher_id === r.teacher_id && (
+                        <span className="ml-auto text-orange-500 text-base">✓</span>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           {/* Category */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-1.5">
-              Category
+              {t('communicationCategoryLabel')}
             </label>
             <select
               value={category}
               onChange={e => setCategory(e.target.value)}
               className="w-full border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-orange-400 bg-slate-700"
             >
-              {CATEGORIES.map(c => (
-                <option key={c} value={c}>{c}</option>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>{categoryLabel(c)}</option>
               ))}
             </select>
           </div>
@@ -407,12 +560,12 @@ function NewConversationModal({
           {isLeaveRequest && (
             <div className="bg-teal-50 border border-teal-100 rounded-xl p-4 space-y-3">
               <p className="text-xs font-semibold text-teal-700">
-                Leave Period{' '}
-                <span className="text-gray-400 font-normal">(optional)</span>
+                {t('communicationLeavePeriod')}{' '}
+                <span className="text-gray-400 font-normal">{t('communicationOptionalLabel')}</span>
               </p>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs text-slate-400 block mb-1">From Date</label>
+                  <label className="text-xs text-slate-400 block mb-1">{t('communicationFromDate')}</label>
                   <input
                     type="date"
                     value={leaveFrom}
@@ -421,7 +574,7 @@ function NewConversationModal({
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-slate-400 block mb-1">To Date</label>
+                  <label className="text-xs text-slate-400 block mb-1">{t('communicationToDate')}</label>
                   <input
                     type="date"
                     value={leaveTo}
@@ -437,7 +590,7 @@ function NewConversationModal({
           {/* Subject */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-1.5">
-              {isLeaveRequest ? 'Subject / Reference' : 'Topic / Subject'}{' '}
+              {isLeaveRequest ? t('communicationSubjectReference') : t('communicationTopicLabel')}{' '}
               <span className="text-red-400">*</span>
             </label>
             <div className="flex items-center gap-2">
@@ -464,7 +617,7 @@ function NewConversationModal({
           {/* Message / Leave reason */}
           <div>
             <label className="text-xs font-semibold text-slate-400 block mb-1.5">
-              {isLeaveRequest ? 'Leave Reason' : 'Your Message'}{' '}
+              {isLeaveRequest ? t('communicationLeaveReason') : t('communicationYourMessage')}{' '}
               <span className="text-red-400">*</span>
             </label>
             <div className="flex items-end gap-2">
@@ -500,10 +653,10 @@ function NewConversationModal({
             className="w-full bg-orange-500 hover:bg-orange-600 disabled:bg-orange-200 text-white font-bold py-3 rounded-xl text-sm transition-colors"
           >
             {submitting
-              ? 'Sending…'
+              ? t('communicationSending')
               : isLeaveRequest
-              ? 'Submit Leave Request'
-              : 'Send Message'}
+              ? t('communicationSubmitLeave')
+              : t('communicationSendMessage')}
           </button>
         </form>
       </div>
@@ -515,10 +668,12 @@ function NewConversationModal({
 
 function CommunicationCenterInner() {
   const { studentId, setStudentId, parentId, parentName, language, setLanguage } = useDashboard();
+  const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [isLoading,     setIsLoading]     = useState(true);
+  const [conversations,  setConversations]  = useState<Conversation[]>([]);
+  const [isLoading,      setIsLoading]      = useState(true);
+  const [convsLoadedKey, setConvsLoadedKey] = useState<string>('');
   const [selected,      setSelected]      = useState<Conversation | null>(null);
   const [messages,      setMessages]      = useState<Message[]>([]);
   const [msgLoading,    setMsgLoading]    = useState(false);
@@ -539,44 +694,62 @@ function CommunicationCenterInner() {
   const [prefilledRecipient, setPrefilledRecipient] = useState<Recipient | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const handledNewParamRef = useRef<string>('');
 
-  const { activeField, startFor }  = useSpeechInput(language);
+  const t = useTranslations('communication');
+  const tSpeech = useTranslations('speech');
+  const categoryLabel = useCategoryLabel();
+  const { activeField, startFor }  = useSpeechInput(language, tSpeech('speechRecognitionUnsupported'));
   const { speaking, speak, fallbackLang } = useTTS();
+  const timeLabels = {
+    justNow: t('communicationJustNow'),
+    minutes: (count: number) => t('communicationMinutesAgo', { count }),
+    hours: (count: number) => t('communicationHoursAgo', { count }),
+    days: (count: number) => t('communicationDaysAgo', { count }),
+  };
 
   // Stable source arrays for translation — only change when IDs change
   const convIdKey = useMemo(() => conversations.map(c => c.conv_id).join(','), [conversations]);
   const convSubjectTexts = useMemo(
-    () => conversations.map(c => c.subject),
+    () => conversations.map(c => cleanDisplayText(c.subject)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [convIdKey],
   );
   const convPreviewTexts = useMemo(
-    () => conversations.map(c => c.latest_message ?? ''),
+    () => conversations.map(c => cleanDisplayText(c.latest_message ?? '')),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [convIdKey],
+  );
+  const convTeacherSubjectTexts = useMemo(
+    () => conversations.map(c => cleanDisplayText(c.teacher_subject ?? '')),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [convIdKey],
   );
   const msgIdKey = useMemo(() => messages.map(m => m.message_id).join(','), [messages]);
   const msgTexts = useMemo(
-    () => messages.map(m => m.message),
+    () => messages.map(m => cleanDisplayText(m.message)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [msgIdKey],
   );
 
-  const { displayed: dispSubjects, translating: translatingConvs } = useTranslation(convSubjectTexts, language);
+  const { displayed: dispSubjects } = useTranslation(convSubjectTexts, language);
   const { displayed: dispPreviews }                                 = useTranslation(convPreviewTexts, language);
+  const { displayed: dispTeacherSubjects } = useTranslation(convTeacherSubjectTexts, language);
   const { displayed: msgTranslations, translating: translatingMsgs } = useTranslation(msgTexts, language);
 
   // Build conv_id → {subject, preview} map from translated parallel arrays
   const convTranslations = useMemo(() => {
-    const map: Record<number, { subject: string; preview: string }> = {};
+    const map: Record<number, { subject: string; preview: string; recipientName: string; teacherSubject: string }> = {};
     conversations.forEach((c, i) => {
       map[c.conv_id] = {
-        subject: dispSubjects[i] ?? c.subject,
-        preview: dispPreviews[i] ?? c.latest_message ?? '',
+        subject: dispSubjects[i] ?? cleanDisplayText(c.subject),
+        preview: dispPreviews[i] ?? cleanDisplayText(c.latest_message ?? ''),
+        recipientName: cleanDisplayText(c.recipient_name),
+        teacherSubject: dispTeacherSubjects[i] || cleanDisplayText(c.teacher_subject ?? ''),
       };
     });
     return map;
-  }, [conversations, dispSubjects, dispPreviews]);
+  }, [conversations, dispSubjects, dispPreviews, dispTeacherSubjects]);
 
   // Load conversations — guard against firing before real IDs are available
   const loadConversations = useCallback(async () => {
@@ -586,6 +759,7 @@ function CommunicationCenterInner() {
       console.log('[SGS] CommunicationCenter: loading conversations for student', studentId, 'parent', parentId);
       const data = await fetchConversations(studentId, parentId);
       setConversations(data);
+      setConvsLoadedKey(`${parentId}:${studentId}`);
     } finally {
       setIsLoading(false);
     }
@@ -609,26 +783,128 @@ function CommunicationCenterInner() {
     if (target) { setSelected(target); setMobileView('thread'); }
   }, [conversations, searchParams]);
 
-  // Auto-open new conversation modal from ?new=1&subject=...&category=...&teacher_id=... (from assignments/quiz)
+  // Auto-open existing thread or pre-select teacher from ?new=1&subject=...&category=...&teacher_id=...&teacher_name=...
   useEffect(() => {
-    const isNew     = searchParams.get('new') === '1';
-    const subj      = searchParams.get('subject') ?? '';
-    const cat       = searchParams.get('category') ?? 'Academic';
+    const isNew = searchParams.get('new') === '1';
+    if (!isNew) {
+      handledNewParamRef.current = '';
+      return;
+    }
+    if (isLoading || !studentId || !parentId || convsLoadedKey !== `${parentId}:${studentId}`) return;
+
+    const paramKey = searchParams.toString();
+    if (handledNewParamRef.current === paramKey && conversations.length === 0) {
+      return;
+    }
+
+    const subj = searchParams.get('subject') ?? '';
+    const cat = searchParams.get('category') ?? 'Academic';
     const teacherId = searchParams.get('teacher_id');
-    if (!isNew) return;
+    const teacherUserId = searchParams.get('teacher_user_id');
+    const rawTeacherDisplay = (searchParams.get('teacher_name') ?? '').trim();
+    const teacherNameParam = rawTeacherDisplay.toLowerCase();
+
+    const stripTitle = (v: string) =>
+      v.replace(/^(mr\.|mrs\.|ms\.|miss\.|dr\.|prof\.|shri|smt\.)\s*/i, '').trim().toLowerCase();
+
+    const extractTeacherFromSubject = (rawSubj: string) => {
+      const m = rawSubj.match(/message from\s+(.+)$/i);
+      return m ? m[1].trim().toLowerCase() : '';
+    };
+
+    const rawTarget =
+      teacherNameParam && teacherNameParam !== 'faculty'
+        ? teacherNameParam
+        : extractTeacherFromSubject(subj);
+    const targetTeacherName = stripTitle(rawTarget);
+
+    const localParentName = typeof window !== 'undefined'
+      ? (localStorage.getItem('sgs_parent_name') || localStorage.getItem('parent_name') || '')
+      : '';
+    const selfParentName = stripTitle(parentName || localParentName || '');
+    const isSelfTeacher = Boolean(selfParentName && targetTeacherName === selfParentName);
+
+    const namesMatch = (a: string, b: string) => {
+      if (!a || !b) return false;
+      if (a === b) return true;
+      const aTokens = a.split(/\s+/).filter(Boolean);
+      const bTokens = b.split(/\s+/).filter(Boolean);
+      if (aTokens.length >= 2 && bTokens.length >= 2) {
+        return a.includes(b) || b.includes(a);
+      }
+      return aTokens.includes(b) || bTokens.includes(a);
+    };
+
+    if (targetTeacherName && conversations.length > 0) {
+      const matchingConvs = conversations
+        .filter((c: any) => {
+          const cTeacherRaw = String(
+            c?.recipient_name || c?.teacher_name || c?.faculty_name || c?.other_party_name || ''
+          ).trim();
+          const cTeacher = stripTitle(cTeacherRaw);
+          if (!cTeacher) return false;
+          return namesMatch(cTeacher, targetTeacherName);
+        })
+        .sort((a: any, b: any) => {
+          const ta = new Date(a?.updated_at || a?.latest_message_time || a?.created_at || 0).getTime();
+          const tb = new Date(b?.updated_at || b?.latest_message_time || b?.created_at || 0).getTime();
+          return tb - ta;
+        });
+
+      if (matchingConvs.length > 0) {
+        handledNewParamRef.current = paramKey;
+        setShowModal(false);
+        setSelected(matchingConvs[0]);
+        setMobileView('thread');
+        router.replace('/parent/communication');
+        return;
+      }
+    }
+
+    handledNewParamRef.current = paramKey;
     setPrefilledSubject(subj);
     setPrefilledCategory(cat);
 
     const applyTeacher = (list: Recipient[]) => {
-      if (teacherId) {
-        const match = list.find(r => r.teacher_id === Number(teacherId));
-        setPrefilledRecipient(match ?? null);
-      } else {
-        setPrefilledRecipient(null);
+      if (teacherUserId) {
+        const uidMatch = list.find(r => r.recipient_user_id !== null && String(r.recipient_user_id) === String(teacherUserId));
+        if (uidMatch) {
+          setPrefilledRecipient(uidMatch);
+          return;
+        }
       }
+      if (teacherId) {
+        const match = list.find(
+          r => String(r.teacher_id) === String(teacherId) || (r.recipient_user_id !== null && String(r.recipient_user_id) === String(teacherId))
+        );
+        if (match) {
+          setPrefilledRecipient(match);
+          return;
+        }
+      }
+      if (targetTeacherName) {
+        const nameMatch = list.find(r => {
+          const rName = stripTitle(String(r.name || ''));
+          return namesMatch(rName, targetTeacherName);
+        });
+        if (nameMatch) {
+          setPrefilledRecipient(nameMatch);
+          return;
+        }
+        if (rawTeacherDisplay && teacherNameParam !== 'faculty' && teacherNameParam !== 'teacher' && teacherNameParam !== 'admin' && teacherNameParam !== 'admin') {
+          setPrefilledRecipient({
+            teacher_id: teacherId || `remark-${targetTeacherName}`,
+            recipient_user_id: teacherUserId ? Number(teacherUserId) : null,
+            name: rawTeacherDisplay,
+            role: t('communicationSubjectTeacherRole'),
+          });
+          return;
+        }
+      }
+      setPrefilledRecipient(null);
     };
 
-    if (recipients.length === 0) {
+    if (recipients.length === 0 && studentId) {
       fetchConversationRecipients(studentId).then(data => {
         setRecipients(data);
         applyTeacher(data);
@@ -639,7 +915,7 @@ function CommunicationCenterInner() {
       setShowModal(true);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, studentId]);
+  }, [searchParams, studentId, parentName, conversations, isLoading, parentId, convsLoadedKey]);
 
   useEffect(() => {
     if (showModal && recipients.length === 0) {
@@ -647,23 +923,76 @@ function CommunicationCenterInner() {
     }
   }, [showModal, studentId, recipients.length]);
 
+  const selectedConvId = selected?.conv_id ?? null;
+
   useEffect(() => {
-    if (!selected) return;
+    if (!selectedConvId) return;
+    let cancelled = false;
     const load = async () => {
       setMsgLoading(true);
       try {
-        const data = await fetchConversationMessages(selected.conv_id);
+        const data = await fetchConversationMessages(selectedConvId);
+        if (cancelled) return;
         setMessages(data);
+        setConversations(prev =>
+          prev.map(c => (c.conv_id === selectedConvId ? { ...c, unread_count: 0 } : c)),
+        );
+        setSelected(prev => (prev && prev.conv_id === selectedConvId ? { ...prev, unread_count: 0 } : prev));
       } finally {
-        setMsgLoading(false);
+        if (!cancelled) setMsgLoading(false);
       }
     };
     load();
-  }, [selected]);
+    return () => { cancelled = true; };
+  }, [selectedConvId]);
 
+  // Background poll every 5s so new faculty messages & read states update without page refresh
   useEffect(() => {
+    if (!studentId || !parentId) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        const convList = await fetchConversations(studentId, parentId);
+        if (cancelled) return;
+        setConversations(
+          convList.map((c: Conversation) =>
+            c.conv_id === selectedConvId ? { ...c, unread_count: 0 } : c,
+          ),
+        );
+
+        if (selectedConvId) {
+          const threadMsgs = await fetchConversationMessages(selectedConvId);
+          if (cancelled) return;
+          setMessages(prev => {
+            if (
+              prev.length === threadMsgs.length &&
+              prev[prev.length - 1]?.message_id === threadMsgs[threadMsgs.length - 1]?.message_id &&
+              prev[prev.length - 1]?.is_read === threadMsgs[threadMsgs.length - 1]?.is_read
+            ) {
+              return prev;
+            }
+            return threadMsgs;
+          });
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    };
+
+    const timer = setInterval(poll, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [studentId, parentId, selectedConvId]);
+
+  const lastMessageId = messages[messages.length - 1]?.message_id ?? null;
+  useEffect(() => {
+    if (!lastMessageId) return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [lastMessageId, selectedConvId]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -737,12 +1066,12 @@ function CommunicationCenterInner() {
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <ChatBubbleLeftRightIcon className="w-5 h-5 text-orange-500" />
-                <h2 className="font-bold text-white text-sm">Communication Center</h2>
+                <h2 className="font-bold text-white text-sm">{t('communicationPageTitle')}</h2>
               </div>
               <button
                 onClick={() => setShowModal(true)}
                 className="w-7 h-7 rounded-lg bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center transition-colors"
-                title="Start Conversation"
+                title={t('communicationStartConversation')}
               >
                 <PlusIcon className="w-4 h-4" />
               </button>
@@ -753,7 +1082,7 @@ function CommunicationCenterInner() {
               <MagnifyingGlassIcon className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search conversations…"
+                placeholder={t('communicationSearchPlaceholder')}
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 className="w-full pl-9 pr-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs text-white placeholder:text-slate-500 outline-none focus:border-orange-400 transition-all"
@@ -762,7 +1091,7 @@ function CommunicationCenterInner() {
 
             {/* Filter tabs */}
             <div className="flex gap-1 overflow-x-auto pb-0.5">
-              {FILTER_TABS.map(f => (
+              {FILTER_TABS.map((f) => (
                 <button
                   key={f}
                   onClick={() => setFilter(f)}
@@ -770,7 +1099,7 @@ function CommunicationCenterInner() {
                     filter === f ? 'bg-orange-600 text-white' : 'text-slate-400 hover:bg-white/10'
                   }`}
                 >
-                  {f}
+                  {f === 'All' ? t('communicationAllFilter') : f === 'Unread' ? t('communicationUnreadFilter') : categoryLabel(f)}
                 </button>
               ))}
             </div>
@@ -785,8 +1114,8 @@ function CommunicationCenterInner() {
             ) : filtered.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-center px-4">
                 <ChatBubbleLeftRightIcon className="w-10 h-10 text-slate-600 mb-3" />
-                <p className="text-sm font-semibold text-slate-400">No conversations yet</p>
-                <p className="text-xs text-slate-500 mt-1">Start one using the + button above</p>
+                <p className="text-sm font-semibold text-slate-400">{t('communicationNoneYet')}</p>
+                <p className="text-xs text-slate-500 mt-1">{t('communicationStartHint')}</p>
               </div>
             ) : (
               filtered.map(c => (
@@ -796,6 +1125,13 @@ function CommunicationCenterInner() {
                   selected={selected?.conv_id === c.conv_id}
                   displaySubject={convTranslations[c.conv_id]?.subject}
                   displayPreview={convTranslations[c.conv_id]?.preview || undefined}
+                  displayRecipientName={convTranslations[c.conv_id]?.recipientName}
+                  displayTeacherSubject={convTranslations[c.conv_id]?.teacherSubject}
+                  displayYou={t('communicationYouPrefix')}
+                  displayNoMessages={t('communicationNoMessagesShort')}
+                  timeLabels={timeLabels}
+                  language={language}
+                  displayCategory={categoryLabel(c.category)}
                   onClick={() => { setSelected(c); setMobileView('thread'); }}
                 />
               ))
@@ -808,16 +1144,16 @@ function CommunicationCenterInner() {
           {!selected ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
               <ChatBubbleLeftRightIcon className="w-14 h-14 text-slate-600 mb-4" />
-              <h3 className="text-base font-bold text-slate-400">Select a conversation</h3>
+              <h3 className="text-base font-bold text-slate-400">{t('communicationSelectConversation')}</h3>
               <p className="text-sm text-slate-500 mt-1 max-w-xs">
-                Choose a conversation from the left panel to view messages and reply.
+                {t('communicationSelectHint')}
               </p>
               <button
                 onClick={() => setShowModal(true)}
                 className="mt-5 inline-flex items-center gap-2 bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold px-5 py-2.5 rounded-xl transition-colors"
               >
                 <PlusIcon className="w-4 h-4" />
-                Start a Conversation
+                {t('communicationStartTitle')}
               </button>
             </div>
           ) : (
@@ -829,7 +1165,7 @@ function CommunicationCenterInner() {
                   onClick={() => setMobileView('list')}
                   className="md:hidden flex items-center gap-1.5 text-xs font-semibold text-orange-400 hover:text-orange-300 mb-3 transition-colors"
                 >
-                  <span>←</span> All Conversations
+                  <span>←</span> {t('communicationAllConversations')}
                 </button>
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center text-white text-sm font-black shrink-0">
@@ -838,9 +1174,12 @@ function CommunicationCenterInner() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-bold text-white text-sm">
-                        {selected.recipient_name}
+                        {convTranslations[selected.conv_id]?.recipientName ?? selected.recipient_name}
+                        {selected.teacher_subject && (
+                          <span className="font-semibold text-orange-300"> · {convTranslations[selected.conv_id]?.teacherSubject ?? selected.teacher_subject}</span>
+                        )}
                       </h3>
-                      {categoryBadge(selected.category)}
+                      {categoryBadge(selected.category, categoryLabel(selected.category))}
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           selected.status === 'OPEN'
@@ -848,12 +1187,12 @@ function CommunicationCenterInner() {
                             : 'bg-gray-100 text-gray-500'
                         }`}
                       >
-                        {selected.status}
+                        {selected.status === 'OPEN' ? t('communicationStatusOpen') : selected.status === 'CLOSED' ? t('communicationStatusClosed') : selected.status}
                       </span>
                       {translatingMsgs && (
                         <span className="text-[10px] text-orange-400 font-semibold flex items-center gap-1">
                           <span className="w-2.5 h-2.5 rounded-full border border-orange-400 border-t-transparent animate-spin inline-block" />
-                          Translating…
+                          {t('communicationTranslating')}
                         </span>
                       )}
                     </div>
@@ -872,24 +1211,20 @@ function CommunicationCenterInner() {
                   </div>
                 ) : messages.length === 0 ? (
                   <div className="flex flex-col items-center justify-center h-full text-center">
-                    <p className="text-sm text-slate-400">No messages yet.</p>
-                    <p className="text-xs text-slate-500 mt-1">Send the first message below.</p>
+                    <p className="text-sm text-slate-400">{t('communicationNoMessages')}</p>
+                    <p className="text-xs text-slate-500 mt-1">{t('communicationSendFirst')}</p>
                   </div>
                 ) : (
                   <>
                     <div className="flex items-center gap-3 mb-6">
                       <div className="flex-1 h-px bg-white/10" />
                       <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wide">
-                        {new Date(messages[0].created_at).toLocaleDateString('en-IN', {
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
+                        {formatDate(parseServerDate(messages[0].created_at), language)}
                       </span>
                       <div className="flex-1 h-px bg-white/10" />
                     </div>
                     {messages.map((m, i) => {
-                      const dispText  = msgTranslations[i] ?? m.message;
+                      const dispText  = msgTranslations[i] ?? cleanDisplayText(m.message);
                       const ttsKey    = `msg_${m.message_id}`;
                       const isFallback = !!fallbackLang && speaking === ttsKey;
                       return (
@@ -897,8 +1232,10 @@ function CommunicationCenterInner() {
                           key={m.message_id}
                           msg={m}
                           displayText={dispText}
+                          displaySenderName={cleanDisplayText(m.sender_name)}
                           speaking={speaking}
                           fallback={isFallback}
+                          language={language}
                           onSpeak={() => speak(dispText, language, ttsKey)}
                         />
                       );
@@ -921,7 +1258,7 @@ function CommunicationCenterInner() {
                         handleSend(e as any);
                       }
                     }}
-                    placeholder="Write a message to the teacher…"
+                    placeholder={t('communicationWritePlaceholder')}
                     className="flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none focus:border-orange-400 resize-none transition-all"
                   />
                   <MicBtn
@@ -942,7 +1279,7 @@ function CommunicationCenterInner() {
                   </button>
                 </form>
                 <p className="text-[10px] text-slate-600 mt-1.5 ml-1">
-                  Press Enter to send · Shift+Enter for new line
+                  {t('communicationEnterHint')}
                 </p>
               </div>
             </>
@@ -960,6 +1297,7 @@ function CommunicationCenterInner() {
           prefilledSubject={prefilledSubject}
           prefilledCategory={prefilledCategory}
           prefilledRecipient={prefilledRecipient}
+          lockRecipient={Boolean(prefilledRecipient && (searchParams.get('teacher_name') || searchParams.get('teacher_id')))}
           onClose={() => {
             setShowModal(false);
             setRecipients([]);

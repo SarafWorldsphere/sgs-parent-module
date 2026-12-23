@@ -97,6 +97,7 @@ class QuizDetailResponse(QuizSchema):
 class RemarkSchema(BaseModel):
     remark_id: int
     teacher_name: str
+    teacher_user_id: Optional[int] = None
     subject: Optional[str] = "General"
     comment: str
     date: str
@@ -110,6 +111,7 @@ class NoticeSchema(BaseModel):
     notice_date: str
     applicable_class: str
     posted_by_name: str
+    posted_by_user_id: Optional[int] = None
     is_read: bool = False
 
 # ── DISABLED: Old chat system schemas ─────────────────────────────────────
@@ -356,6 +358,12 @@ class TranslateResponse(BaseModel):
     translated_text: str
     original_text: str
 
+class BatchTranslateRequest(BaseModel):
+    texts: list[str]
+    target_lang: str
+
+class BatchTranslateResponse(BaseModel):
+    translations: list[str]
 class CallRequestCreate(BaseModel):
     parent_id: int
     student_id: int
@@ -375,66 +383,17 @@ class MappedChildSchema(BaseModel):
     full_name: str
     class_name: str
     section: str
+    roll_no: Optional[str] = None
+    admission_no: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
-# ── DISABLED: Attendance Module Schemas ───────────────────────────────────
-# These schemas served the attendance endpoints in routers/dashboard.py:
-#   GET  /attendance/{student_id}
-#   POST /attendance/leave-request
-#   GET  /attendance/leave-requests/{student_id}
-#   PATCH /attendance/leave-request/{leave_request_id}
-# All four endpoints are now commented out. The attendance module has been
-# fully removed from the parent portal. Leave requests now exist only as a
-# Communication Center category (routers/communication.py).
-# DB tables (attendance_master, leave_requests) are preserved for rollback.
-# Restore this block together with the endpoints in routers/dashboard.py.
-#
-# class AttendanceDaySchema(BaseModel):
-#     date: str
-#     status: str  # Present, Absent, HalfDay, Holiday
-#
-# class AttendanceOverviewSchema(BaseModel):
-#     percentage: float
-#     present_days: int
-#     absent_days: int
-#     half_days: int
-#     total_school_days: int
-#
-# class AttendanceDataResponse(BaseModel):
-#     overview: AttendanceOverviewSchema
-#     records: List[AttendanceDaySchema]
-#
-# class LeaveRequestCreate(BaseModel):
-#     student_id: int
-#     parent_id: int
-#     from_date: date
-#     to_date: date
-#     reason: str
-#     parent_note: Optional[str] = None
-#
-# class LeaveRequestResponse(BaseModel):
-#     leave_request_id: int
-#     student_id: int
-#     from_date: str
-#     to_date: str
-#     reason: str
-#     parent_note: Optional[str] = None
-#     status: str
-#     created_at: str
-#     model_config = ConfigDict(from_attributes=True)
-#
-# class LeaveStatusUpdate(BaseModel):
-#     status: str  # Approved or Rejected
-#     reviewed_by: int
-# ──────────────────────────────────────────────────────────────────────────
-
-# ── Communication Module ───────────────────────────────────────────────────
-
 class TeacherOptionSchema(BaseModel):
-    teacher_id: Optional[int] = None
+    teacher_id: str
+    recipient_user_id: Optional[int] = None
     name: str
     role: str
+
 
 class ConversationSummarySchema(BaseModel):
     conv_id: int
@@ -448,6 +407,10 @@ class ConversationSummarySchema(BaseModel):
     latest_message_time: Optional[str] = None
     latest_sender: Optional[str] = None
     unread_count: int = 0
+    # The teacher on the conversation, by id, and the subject(s) they take in
+    # this child's class, so a card reads "Nekkala Siva · Mathematics".
+    recipient_teacher_id: Optional[str] = None
+    teacher_subject: Optional[str] = None
 
 class ConversationMessageSchema(BaseModel):
     message_id: int
@@ -464,6 +427,13 @@ class CreateConversationSchema(BaseModel):
     subject: str
     category: str
     recipient_name: str
+    # The teacher_id the recipient picker already returns — a users_masters
+    # user_id. Optional so an older client that sends only the name keeps
+    # working; without it the conversation cannot be routed to a teacher.
+    recipient_user_id: Optional[int] = None
+    # teacher_master.teacher_id from the recipient picker. Identifies the
+    # teacher even when they have no users_masters row (all of SGS).
+    recipient_teacher_id: Optional[str] = None
     first_message: str
 
 class SendConversationMessageSchema(BaseModel):
@@ -480,6 +450,7 @@ class AssessmentResultSchema(BaseModel):
     title:             str
     assessment_type:   str
     subject:           str
+    class_name:        Optional[str] = "-"
     chapter_name:      str
     teacher_name:      str
     assessment_date:   str   # "15 Jan 2025" — display
@@ -488,6 +459,7 @@ class AssessmentResultSchema(BaseModel):
     max_marks:         float
     percentage:        float
     performance_badge: str   # Excellent | Good | Average | Needs Improvement
+    is_absent:         bool = False
 
 
 class AssessmentTrendPoint(BaseModel):

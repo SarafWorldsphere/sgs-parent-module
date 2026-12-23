@@ -1,11 +1,16 @@
 'use client';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import ChildSelector from './ChildSelector';
 import LanguageSelector from './LanguageSelector';
 import { fetchNotifications, PARENT_NAME_KEY, SESSION_EVENT } from '@/lib/api';
 import Link from 'next/link';
+import ParentUpdatesPopup, { ParentUpdate } from './ParentUpdatesPopup';
+import { useTranslation } from '@/lib/multilingual';
+import { NOTIFICATION_READ_EVENT, readNotificationIds, saveNotificationIds } from '@/lib/notificationReadState';
 import { useRouter } from 'next/navigation';
 import { BellIcon, Bars3Icon, UserCircleIcon } from '@heroicons/react/24/outline';
+import { useTranslations } from 'next-intl';
+import { formatDate } from '@/lib/formatDate';
 
 // ── Who is logged in ──────────────────────────────────────────────────────────
 // useDashboardState resolves the parent from the session token and publishes
@@ -22,6 +27,12 @@ function useParentName(): string | null {
   return name;
 }
 
+// Display-only cleanup for test data; IDs and original API values are preserved.
+function cleanDisplayText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/TEST_/gi, '').replace(/_/g, ' ').replace(/\\s+/g, ' ').trim();
+}
+
 function initialsOf(name: string | null): string {
   if (!name) return 'P';
   const parts = name.replace(/^TEST_/i, '').trim().split(/\s+/);
@@ -29,21 +40,6 @@ function initialsOf(name: string | null): string {
 }
 
 // ── localStorage helpers for client-side read tracking ───────────────────────
-
-function getReadIds(studentId: number, kind: 'notif'): Set<string> {
-  if (typeof window === 'undefined') return new Set();
-  try {
-    const raw = localStorage.getItem(`sgs_read_${kind}_${studentId}`);
-    return raw ? new Set(JSON.parse(raw)) : new Set();
-  } catch { return new Set(); }
-}
-
-function saveReadIds(studentId: number, kind: 'notif', ids: Set<string>) {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(`sgs_read_${kind}_${studentId}`, JSON.stringify([...ids]));
-  } catch { /* ignore */ }
-}
 
 function notifIcon(type: string) {
   const map: Record<string, string> = {
@@ -63,7 +59,9 @@ export default function TopBar({
 }: any) {
   const router = useRouter();
   const parentName = useParentName();
-  const displayName = parentName ?? 'Parent';
+  const t = useTranslations('topBar');
+  const tCommon = useTranslations('common');
+  const displayName = cleanDisplayText(parentName || tCommon('parentRoleFallback'));
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfile,       setShowProfile]       = useState(false);
   const [notifications,     setNotifications]     = useState<any[]>([]);
@@ -72,23 +70,41 @@ export default function TopBar({
   const bellRef    = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
-  // Load notifications whenever studentId changes
-  const loadNotifications = useCallback(async () => {
-    if (!studentId) return;
-    try {
-      const data = await fetchNotifications(studentId);
-      setNotifications(data ?? []);
-    } catch { /* ignore */ }
-  }, [studentId]);
+  const [notificationError, setNotificationError] = useState('');
+  const [notificationScope, setNotificationScope] = useState('');
+  const [selectedUpdate, setSelectedUpdate] = useState<{ scope: string; item: ParentUpdate } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setNotifications([]);
+    setNotificationError('');
+    setNotificationScope('');
+    if (!parentId || !studentId) return;
+    const load = async () => {
+      try {
+        const data = await fetchNotifications(studentId);
+        if (!cancelled) { setNotifications(data ?? []); setNotificationScope(`${parentId}:${studentId}`); setNotificationError(''); }
+      } catch {
+        if (!cancelled) setNotificationError('Unable to load notifications.');
+      }
+    };
+    load();
+    const timer = window.setInterval(load, 60000);
+    window.addEventListener('focus', load);
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', load); };
+  }, [parentId, studentId]);
 
-  useEffect(() => { loadNotifications(); }, [loadNotifications]);
+  useEffect(() => {
+    const sync = () => setReadIds(readNotificationIds(parentId, studentId));
+    window.addEventListener(NOTIFICATION_READ_EVENT, sync);
+    return () => window.removeEventListener(NOTIFICATION_READ_EVENT, sync);
+  }, [parentId, studentId]);
 
   // Restore read state from localStorage on mount / studentId change.
   // Also merge in notice read states from the shared sgs_read_notices_ key
   // so that notices marked read on the Notices page are reflected in the bell.
   useEffect(() => {
     if (!studentId) return;
-    const ids = getReadIds(studentId, 'notif');
+    const ids = readNotificationIds(parentId, studentId);
     try {
       const raw = localStorage.getItem(`sgs_read_notices_${studentId}`);
       if (raw) {
@@ -97,7 +113,7 @@ export default function TopBar({
       }
     } catch { /* ignore */ }
     setReadIds(ids);
-  }, [studentId]);
+  }, [parentId, studentId]);
 
   // Real-time sync: when the Notices page marks a notice read (same tab),
   // it fires 'sgsNoticeRead'. We update readIds so the bell count drops immediately.
@@ -126,15 +142,30 @@ export default function TopBar({
     return () => document.removeEventListener('mousedown', handler);
   }, [showNotifications, showProfile]);
 
-  const unreadNotifications = notifications.filter((n: any) => !readIds.has(n.id));
+  const unreadNotifications = notificationScope === `${parentId}:${studentId}` ? notifications.filter((n: any) => !n.is_read && !readIds.has(n.id)) : [];
+  const latestUpdateItems = unreadNotifications.filter((n: any) => {
+    const t = String(n?.type ?? '').toLowerCase();
+    const id = String(n?.id ?? '').toLowerCase();
+    return t !== 'teacher_notification' && t !== 'message' && t !== 'teacher_message' && !id.startsWith('msg_');
+  });
   const unreadCount = unreadNotifications.length;
 
+  const notificationTexts = unreadNotifications.flatMap((n: any) => [
+    cleanDisplayText(n.title ?? ''),
+    cleanDisplayText(n.message ?? ''),
+  ]);
+
+const { displayed: translatedNotificationTexts } = useTranslation(
+  notificationTexts,
+  language
+);
+
   const markOneRead = (id: string) => {
-    const next = new Set(readIds);
+    const next = new Set([...readNotificationIds(parentId, studentId), ...readIds]);
     next.add(id);
     setReadIds(next);
     if (studentId) {
-      saveReadIds(studentId, 'notif', next);
+      saveNotificationIds(parentId, studentId, next);
       // Sync notice reads to the shared sgs_read_notices_ key used by Notices page
       if (id.startsWith('not_')) {
         const noticeId = parseInt(id.slice(4));
@@ -151,10 +182,10 @@ export default function TopBar({
   };
 
   const markAllRead = () => {
-    const next = new Set(notifications.map((n: any) => n.id as string));
+    const next = new Set([...readNotificationIds(parentId, studentId), ...notifications.map((n: any) => n.id as string)]);
     setReadIds(next);
     if (studentId) {
-      saveReadIds(studentId, 'notif', next);
+      saveNotificationIds(parentId, studentId, next);
       // Sync all notice IDs to the shared sgs_read_notices_ key
       const noticeIds: number[] = [];
       for (const id of next) {
@@ -176,12 +207,12 @@ export default function TopBar({
 
   return (
     <>
-      <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-900/80 backdrop-blur-md p-4 border-b border-white/10 sticky top-0 z-20">
-        <div className="flex items-center gap-3 w-full md:w-auto">
+      <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-900/80 backdrop-blur-md p-4 border-b border-white/10 sticky top-0 z-20 min-w-0">
+        <div className="flex items-center gap-3 w-full md:w-auto min-w-0">
           <button
             onClick={() => window.dispatchEvent(new Event('sgsSidebarToggle'))}
             className="md:hidden text-slate-400 hover:text-white transition-colors shrink-0"
-            aria-label="Open menu"
+            aria-label={t('topBarOpenMenu')}
           >
             <Bars3Icon className="w-6 h-6" />
           </button>
@@ -198,14 +229,14 @@ export default function TopBar({
           />
         </div>
 
-        <div className="flex items-center gap-6 w-full md:w-auto justify-end relative">
+        <div className="flex items-center gap-4 w-full md:w-auto justify-end relative min-w-0 shrink-0">
 
           {/* ── Notification Bell ── */}
           <div ref={bellRef}>
             <button
               onClick={() => { setShowNotifications(p => !p); setShowProfile(false); }}
               className="relative text-slate-400 hover:text-white transition-colors"
-              aria-label="Notifications"
+              aria-label={t('topBarNotifications')}
             >
               <BellIcon className="w-6 h-6" />
               {unreadCount > 0 && (
@@ -219,56 +250,60 @@ export default function TopBar({
               <div className="absolute top-10 right-0 w-80 max-w-[calc(100vw-1rem)] bg-slate-800 border border-white/10 rounded-2xl shadow-xl z-50 overflow-hidden">
                 <div className="p-4 bg-white/5 border-b border-white/10 flex justify-between items-center">
                   <h3 className="font-bold text-white text-sm">
-                    Notifications {unreadCount > 0 && <span className="text-orange-500">({unreadCount} new)</span>}
+                    {t('topBarNotifications')} {unreadCount > 0 && <span className="text-orange-500">({unreadCount} {t('topBarNewCount')})</span>}
                   </h3>
                   {unreadCount > 0 && (
                     <button
                       onClick={markAllRead}
                       className="text-xs text-orange-600 font-semibold hover:underline"
                     >
-                      Mark all as read
+                      {t('topBarMarkAllRead')}
                     </button>
                   )}
                 </div>
 
                 <div className="max-h-80 overflow-y-auto">
-                  {unreadNotifications.length === 0 ? (
+                  {notificationError ? <p role="alert" className="p-4 text-sm text-red-300">{t('topBarNotificationsError')}</p> : unreadNotifications.length === 0 ? (
                     <div className="p-6 text-center">
                       <p className="text-2xl mb-2">✅</p>
-                      <p className="text-sm text-slate-400 font-medium">You&apos;re all caught up!</p>
-                      <p className="text-xs text-slate-500 mt-1">No new notifications.</p>
+                      <p className="text-sm text-slate-400 font-medium">{t('topBarCaughtUp')}</p>
+                      <p className="text-xs text-slate-500 mt-1">{t('topBarNoNotifications')}</p>
                     </div>
                   ) : (
-                    unreadNotifications.map((n: any) => (
-                      <Link
+                    unreadNotifications.map((n: any, index: number) => (
+                      <button
                         key={n.id}
-                        href={n.link || '#'}
-                        onClick={() => { markOneRead(n.id); setShowNotifications(false); }}
-                        className="p-4 border-b border-white/5 hover:bg-orange-500/10 transition-colors flex gap-3 items-start cursor-pointer block bg-orange-500/5"
+                        type="button"
+                        onClick={() => {
+                          if (n.type === 'teacher_notification') setSelectedUpdate({ scope: `${parentId}:${studentId}`, item: n });
+                          else router.push(n.link || '/parent/notices');
+                          markOneRead(n.id); setShowNotifications(false);
+                        }}
+                        className="w-full text-left p-4 border-b border-white/5 hover:bg-orange-500/10 transition-colors flex gap-3 items-start cursor-pointer block bg-orange-500/5"
                       >
                         <span className="text-xl shrink-0">{notifIcon(n.type)}</span>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
-                            <p className="text-sm text-white font-semibold line-clamp-2 break-words flex-1">{n.title}</p>
+                            <p className="text-sm text-white font-semibold line-clamp-2 break-words flex-1">{translatedNotificationTexts[index * 2] ?? cleanDisplayText(n.title)}</p>
                             <span className="shrink-0 w-2 h-2 rounded-full bg-orange-500" />
                           </div>
-                          <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">{n.message}</p>
+                          <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">{translatedNotificationTexts[index * 2 + 1] ?? cleanDisplayText(n.message)}</p>
                           <p className="text-[10px] text-slate-500 mt-1 uppercase font-semibold tracking-wider">
-                            {n.date ? new Date(n.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'Just now'}
+                            {n.date ? formatDate(n.date, language, { day: 'numeric', month: 'short' }) : t('topBarJustNow')}
                           </p>
                         </div>
-                      </Link>
+                      </button>
                     ))
                   )}
                 </div>
 
                 <div className="p-3 bg-white/5 border-t border-white/10 text-center">
                   <Link
-                    href="/parent/communication"
+                    href="/parent/notices"
                     onClick={() => setShowNotifications(false)}
                     className="text-xs font-bold text-slate-400 hover:text-orange-400 uppercase tracking-wider"
                   >
-                    View All Communications →
+                    {t('topBarViewNotices')} →
                   </Link>
                 </div>
               </div>
@@ -276,18 +311,18 @@ export default function TopBar({
           </div>
 
           {/* ── Profile ── */}
-          <div ref={profileRef} className="relative flex items-center gap-3 border-l pl-6 border-white/10">
+          <div ref={profileRef} className="relative flex items-center gap-3 border-l pl-4 border-white/10 min-w-0">
             <button
               onClick={() => { setShowProfile(p => !p); setShowNotifications(false); }}
               className="flex items-center gap-3 focus:outline-none"
-              aria-label="Profile menu"
+              aria-label={t('topBarProfileMenu')}
             >
               <div className="w-10 h-10 rounded-full bg-orange-200 flex items-center justify-center text-orange-700 font-black text-sm shadow-sm shrink-0">
                 {initialsOf(parentName)}
               </div>
-              <div className="text-sm hidden sm:block text-left">
-                <p className="text-slate-400 text-xs">Welcome,</p>
-                <p className="font-bold text-white">{displayName}</p>
+              <div className="text-sm hidden sm:block text-left min-w-0 max-w-[10rem]">
+                <p className="text-slate-400 text-xs truncate">{t('topBarWelcome')}</p>
+                <p className="font-bold text-white truncate">{displayName}</p>
               </div>
             </button>
 
@@ -295,7 +330,7 @@ export default function TopBar({
               <div className="absolute top-12 right-0 w-52 max-w-[calc(100vw-1rem)] bg-slate-800 border border-white/10 rounded-2xl shadow-xl z-50 overflow-hidden">
                 <div className="p-4 border-b border-white/10 bg-white/5">
                   <p className="font-bold text-white text-sm">{displayName}</p>
-                  <p className="text-xs text-slate-400 mt-0.5">Parent Account</p>
+                  <p className="text-xs text-slate-400 mt-0.5">{t('topBarParentAccount')}</p>
                 </div>
                 <div className="py-1">
                   <Link
@@ -304,7 +339,7 @@ export default function TopBar({
                     className="flex items-center gap-3 px-4 py-2.5 text-sm text-slate-300 hover:bg-white/10 transition-colors"
                   >
                     <UserCircleIcon className="w-4 h-4 text-slate-400" />
-                    Dashboard
+                    {t('topBarDashboardLink')}
                   </Link>
                 </div>
               </div>
@@ -312,6 +347,15 @@ export default function TopBar({
           </div>
         </div>
       </header>
+      <ParentUpdatesPopup
+        key={`${parentId}:${studentId}`}
+        language={language}
+        updates={latestUpdateItems}
+        selected={selectedUpdate?.scope === `${parentId}:${studentId}` ? selectedUpdate.item : null}
+        onOpen={item => { setSelectedUpdate({ scope: `${parentId}:${studentId}`, item }); markOneRead(item.id); }}
+        onClose={() => setSelectedUpdate(null)}
+        onDismiss={markAllRead}
+      />
 
     </>
   );

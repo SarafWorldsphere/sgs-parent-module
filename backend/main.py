@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from saraswati_tenant import SchoolMiddleware
-from routers import auth, dashboard, translation, communication, debug, assessments, timetable
+from routers import auth, dashboard, translation, communication, debug, assessments, timetable, notifications
 from startup_check import run_startup_checks
 import logging
 
@@ -27,6 +27,7 @@ app.include_router(communication.router)
 app.include_router(debug.router)
 app.include_router(assessments.router, tags=["Assessments"])
 app.include_router(timetable.router)
+app.include_router(notifications.router)
 
 
 @app.get("/")

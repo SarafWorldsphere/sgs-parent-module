@@ -7,10 +7,22 @@ import { useSchool } from "@saraswati/tenant-kit";
 import { clearAICache } from "@/lib/aiService";
 import { schoolLogo } from "@saraswati/tenant-kit";
 import { parentMenu } from "@/lib/parentNav";
+import { useTranslations } from "next-intl";
+
+const MENU_LABELS: Record<string, string> = {
+  "/parent/dashboard": "sidebarDashboardLink",
+  "/parent/timetable": "sidebarTimetableLink",
+  "/parent/assessments": "sidebarAssessmentsLink",
+  "/parent/assignments": "sidebarAssignmentsLink",
+  "/parent/remarks": "sidebarRemarksLink",
+  "/parent/notices": "sidebarNoticesLink",
+  "/parent/communication": "sidebarCommunicationLink",
+};
 
 export default function CenteredFrame({ children }: { children: ReactNode }) {
   const school = useSchool();
   const pathname = usePathname();
+  const tNav = useTranslations("nav");
 
   return (
     <div className="min-h-screen" style={{ background: "var(--school-background)" }}>
@@ -20,7 +32,7 @@ export default function CenteredFrame({ children }: { children: ReactNode }) {
             <img src={schoolLogo(school.tenantId)} alt="" className="h-10 w-auto" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-base font-semibold">{school.schoolName}</p>
-              <p className="text-xs text-white/70">Parent Dashboard</p>
+              <p className="text-xs text-white/70">{tNav("sidebarParentDashboard")}</p>
             </div>
             <button
               type="button"
@@ -30,7 +42,7 @@ export default function CenteredFrame({ children }: { children: ReactNode }) {
                 window.location.replace("/");
               }}
             >
-              Logout
+              {tNav("sidebarLogoutButton")}
             </button>
           </div>
           <nav className="flex gap-2 overflow-x-auto pb-1">
@@ -45,7 +57,7 @@ export default function CenteredFrame({ children }: { children: ReactNode }) {
                   }`}
                 >
                   <span className="mr-1">{item.icon}</span>
-                  {item.name}
+                  {tNav(MENU_LABELS[item.path] ?? "sidebarDashboardLink")}
                 </Link>
               );
             })}
