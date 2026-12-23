@@ -20,9 +20,7 @@ import uuid
 
 from models import (
     SupportTicket, TicketMessage,
-    StudentMaster, UsersMaster, SubjectMaster, ParentMaster,
-    # TeacherMaster removed: SubjectMaster.teacher_id now FKs to
-    # users_masters.user_id, so the teacher-lookup JOIN uses UsersMaster.
+    StudentMaster, UsersMaster, ParentMaster,
 )
 from auth import get_current_parent_or_demo, verify_student_ownership, verify_conversation_ownership
 from schemas import (
@@ -32,93 +30,9 @@ from schemas import (
     CreateConversationSchema,
     SendConversationMessageSchema,
 )
+from utils import teachers_for_student
 
 router = APIRouter(prefix="/comm", tags=["Communication"])
-
-# ── Available teachers / departments for a student's class ─────────────────
-
-
-def _class_teachers(db: Session, student) -> list:
-    """Every teacher of this child's class and section: teacher_id, name,
-    recipient_user_id (often None on SGS), subjects, role label."""
-    sql = text("""
-        WITH teacher_assignments AS (
-
-            -- Primary assignments from Teacher Master
-            SELECT
-                tm.teacher_id::text AS teacher_id,
-                NULLIF(TRIM(tm.subject_name), '') AS subject_name,
-                FALSE AS is_class_teacher
-            FROM teacher_master tm
-            WHERE tm.class_id = :class_id
-              AND COALESCE(tm.is_active, TRUE) = TRUE
-              AND (
-                    LOWER(TRIM(COALESCE(tm.section_1, ''))) =
-                        LOWER(TRIM(COALESCE(:section, '')))
-                 OR LOWER(TRIM(COALESCE(tm.section_2, ''))) =
-                        LOWER(TRIM(COALESCE(:section, '')))
-              )
-
-            UNION ALL
-
-            -- Additional assignments from the SaaS class-subject map
-            SELECT
-                tcm.teacher_id::text AS teacher_id,
-                NULLIF(TRIM(tcm.subject_name), '') AS subject_name,
-                COALESCE(tcm.is_class_teacher, FALSE) AS is_class_teacher
-            FROM teacher_class_subject_map tcm
-            WHERE tcm.class_id = :class_id
-              AND COALESCE(tcm.is_active, TRUE) = TRUE
-        ),
-
-        grouped_assignments AS (
-            SELECT
-                teacher_id,
-                STRING_AGG(DISTINCT subject_name, ', ') AS subjects,
-                BOOL_OR(is_class_teacher) AS is_class_teacher
-            FROM teacher_assignments
-            GROUP BY teacher_id
-        )
-
-        SELECT
-            tm.teacher_id::text AS teacher_id,
-            um.user_id AS recipient_user_id,
-            tm.full_name AS name,
-            ga.subjects AS subjects,
-
-            CASE
-                WHEN COALESCE(ga.subjects, '') <> ''
-                     AND ga.is_class_teacher
-                    THEN ga.subjects || ' | Class Teacher'
-                WHEN COALESCE(ga.subjects, '') <> ''
-                    THEN ga.subjects || ' Teacher'
-                WHEN ga.is_class_teacher
-                    THEN 'Class Teacher'
-                ELSE 'Teacher'
-            END AS role
-
-        FROM grouped_assignments ga
-
-        JOIN teacher_master tm
-          ON tm.teacher_id::text = ga.teacher_id
-
-        LEFT JOIN users_masters um
-          ON LOWER(TRIM(COALESCE(tm.email_id, ''))) =
-             LOWER(TRIM(COALESCE(um.email_id, '')))
-         AND COALESCE(um.is_active, TRUE) = TRUE
-
-        WHERE COALESCE(tm.is_active, TRUE) = TRUE
-
-        ORDER BY tm.full_name
-    """)
-
-    return db.execute(
-        sql,
-        {
-            "class_id": student.class_id,
-            "section": student.section
-        }
-    ).mappings().all()
 
 
 @router.get("/teachers/{student_id}", response_model=List[TeacherOptionSchema])
@@ -138,7 +52,7 @@ def get_available_recipients(
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    rows = _class_teachers(db, student)
+    rows = teachers_for_student(db, student)
 
     return [
         TeacherOptionSchema(
@@ -158,7 +72,7 @@ def get_available_recipients(
 def list_conversations(student_id: int, db: Session = Depends(get_db), current: ParentMaster = Depends(get_current_parent_or_demo)):
     verify_student_ownership(db, current, student_id)
     student = db.query(StudentMaster).filter(StudentMaster.student_id == student_id).first()
-    teachers = _class_teachers(db, student) if student else []
+    teachers = teachers_for_student(db, student) if student else []
     by_id = {str(r["teacher_id"]): r for r in teachers}
     by_name = {}
     for r in teachers:
@@ -249,14 +163,14 @@ def create_conversation(body: CreateConversationSchema, db: Session = Depends(ge
     # The teacher by id. The picker sends it; an older client sends only the
     # name, so resolve it among this child's class teachers when unambiguous.
     student = db.query(StudentMaster).filter(StudentMaster.student_id == body.student_id).first()
-    class_teachers = _class_teachers(db, student) if student else []
+    student_teachers = teachers_for_student(db, student) if student else []
     teacher_id = (body.recipient_teacher_id or "").strip() or None
-    picked = next((r for r in class_teachers if str(r["teacher_id"]) == str(teacher_id)), None) if teacher_id else None
+    picked = next((r for r in student_teachers if str(r["teacher_id"]) == str(teacher_id)), None) if teacher_id else None
     if teacher_id and picked is None:
         # Not a teacher of this child's class: refuse rather than misroute.
         raise HTTPException(status_code=400, detail="That teacher does not teach this student's class")
     if picked is None and body.recipient_name:
-        same = [r for r in class_teachers
+        same = [r for r in student_teachers
                 if (r["name"] or "").strip().lower() == body.recipient_name.strip().lower()]
         if len(same) == 1:
             picked = same[0]
